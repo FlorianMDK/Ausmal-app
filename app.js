@@ -1,6 +1,7 @@
 {
   const SEITE = 1800;               // Motive: Auflösung des Blatts in Pixeln
-  const LANG = 2000, KURZ = 1500;   // freies Blatt
+  const PIXEL = 3.2e6;              // freies Blatt: so viele Bildpunkte bei einem neuen Blatt
+  const PIXEL_MAX = 4.2e6;          // so weit darf ein altes Blatt wachsen
   const MAX_SCHRITTE = 30;          // so oft geht Rückgängig
   const FARBEN = [
     ['Rot', '#e3262e'], ['Orange', '#f57c1f'], ['Gelb', '#ffd21f'], ['Hellgrün', '#9bd13c'],
@@ -134,15 +135,45 @@
     strichende(g, s);
   }
 
-  async function freiesBlatt(id, stand) {
-    const quer = innerWidth >= innerHeight;
-    const b = stand?.b ?? (quer ? LANG : KURZ), h = stand?.h ?? (quer ? KURZ : LANG);
+  // Größe des Blatts, damit es den Platz (Breite durch Höhe) ausfüllt. Ein altes Blatt
+  // behält seinen Inhalt und bekommt höchstens rundum Rand dazu, solange das Gerät
+  // so gehalten wird wie beim Malen.
+  function blattGroesse(stand, platz) {
+    const gerade = n => 2 * Math.round(n / 2);
+    if (!stand) return [gerade(Math.sqrt(PIXEL * platz)), gerade(Math.sqrt(PIXEL / platz))];
+    const { b, h } = stand, alt = b / h;
+    let neu = [b, h];
+    if (b > h === platz > 1) {
+      if (platz > alt * 1.03) neu = [gerade(h * platz), h];
+      else if (platz < alt / 1.03) neu = [b, gerade(b / platz)];
+    }
+    return neu[0] * neu[1] > PIXEL_MAX ? [b, h] : neu;
+  }
+  // Farbe des Bildrands, falls er ringsum einfarbig ist, sonst Weiß
+  function randfarbe(bild, b, h) {
+    const g = neuesCanvas(b, h);
+    weiss(g);
+    g.drawImage(bild, 0, 0);
+    let erste = null;
+    for (const r of [[0, 0, b, 1], [0, h - 1, b, 1], [0, 0, 1, h], [b - 1, 0, 1, h]]) {
+      const d = g.getImageData(...r).data;
+      erste ??= [d[0], d[1], d[2]];
+      for (let i = 0; i < d.length; i++) if (i % 4 < 3 && Math.abs(d[i] - erste[i % 4]) > 6) return '#fff';
+    }
+    return `rgb(${erste})`;
+  }
+
+  async function freiesBlatt(id, stand, platz) {
+    const [b, h] = blattGroesse(stand, platz);
     // "grund" ist alles, was nicht mehr rückgängig gemacht werden kann.
     const grund = neuesCanvas(b, h);
     weiss(grund);
     if (stand) {
       const url = URL.createObjectURL(await stand.blob), bild = new Image();
-      try { bild.src = url; await bild.decode(); grund.drawImage(bild, 0, 0); } finally { URL.revokeObjectURL(url); }
+      try { bild.src = url; await bild.decode();
+        if (b !== stand.b || h !== stand.h) { grund.fillStyle = randfarbe(bild, stand.b, stand.h); grund.fillRect(0, 0, b, h); }
+        grund.drawImage(bild, Math.round((b - stand.b) / 2), Math.round((h - stand.h) / 2));
+      } finally { URL.revokeObjectURL(url); }
     }
     const striche = [];
     let leerAmGrund = !stand, aktuell = null;
@@ -380,24 +411,27 @@
       zeigeStart();
       return;
     }
+    // Zuerst die Werkzeuge zeigen, dann steht fest, wie viel Platz für das Blatt bleibt.
+    $('staerken').hidden = $('radierer').hidden = $('eimer').hidden = !!motiv;
+    blatt.style.visibility = 'hidden'; // bis das Bild geladen ist
+    $('start').hidden = true; $('malen').hidden = false;
     let neu;
-    try { neu = motiv ? motivBlatt(motiv, stand) : await freiesBlatt(id, stand); }
+    try { neu = motiv ? motivBlatt(motiv, stand) : await freiesBlatt(id, stand, $('tisch').clientWidth / $('tisch').clientHeight); }
     catch (e) { console.warn('Bild nicht lesbar', e); if (nr === wechsel) location.hash = ''; return; }
     if (nr !== wechsel) return;
     neu.zeige?.();
     offen = neu;
     radiert = eimer = false;
     blatt.style.setProperty('--ar', neu.seiten);
+    blatt.style.visibility = '';
     if (neu.frei) {
       const b = neu.seiten * 100, h = 100, m = 100; // Diagonalen im 45-Grad-Winkel durch die Mitte
       $('hilfslinien').setAttribute('viewBox', `0 0 ${b} ${h}`);
       $('hilfslinien').innerHTML = `<path class="s2" d="M${b / 2} 0V${h}"/><path class="s4" d="M0 ${h / 2}H${b}"/><path class="s8" d="M${b / 2 - m} ${h / 2 - m}l${2 * m} ${2 * m}M${b / 2 + m} ${h / 2 - m}l${-2 * m} ${2 * m}"/>`;
     }
     $('hilfslinien').toggleAttribute('hidden', !neu.frei);
-    $('staerken').hidden = $('radierer').hidden = $('eimer').hidden = !neu.frei;
     $('rueckgaengig').disabled = true;
     zeigeWahl();
-    $('start').hidden = true; $('malen').hidden = false;
   }
 
   speicher.lade().then(() => {
