@@ -29,6 +29,10 @@ function zeichner(g, farben) {
         g.save(); g.translate(500, 500); g.rotate((i + versatz) * TAU / n); zeichne(); g.restore();
       }
     },
+    // Wie rundum, aber um den Punkt x, y
+    kranz(x, y, n, versatz, zeichne) {
+      for (let i = 0; i < n; i++) { g.save(); g.translate(x, y); g.rotate((i + versatz) * TAU / n); zeichne(i); g.restore(); }
+    },
     // Spitzes Blütenblatt von Radius a bis b
     blatt(a, b, w) {
       const l = b - a;
