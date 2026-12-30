@@ -34,7 +34,7 @@ button:focus-visible { outline: 3px solid #fff; outline-offset: 2px; }
 #werkzeug { flex: none; display: flex; flex-direction: column; justify-content: center; gap: 12px; padding: 12px 0 12px 14px; }
 #staerken { display: contents; }
 #werkzeug button {
-  position: relative; flex: 0 1 58px; width: 58px; min-height: 44px; border-radius: 50%; display: grid; place-items: center;
+  position: relative; touch-action: none; flex: 0 1 58px; width: 58px; min-height: 44px; border-radius: 50%; display: grid; place-items: center;
   aspect-ratio: 1; align-self: center; background: #174a54; color: #fff;
 }
 #werkzeug button:active { background: #0f363e; }

@@ -245,6 +245,19 @@
 
   // ---------- Palette und Werkzeuge ----------
 
+  // Knöpfe reagieren auf das Abheben von Finger oder Stift, nicht auf "click": Der Pencil
+  // wackelt beim Tippen immer ein wenig, und Safari meldet dann oft keinen Klick.
+  // "click" bleibt für Maus und Tastatur.
+  function antippen(knopf, tu) {
+    knopf.addEventListener('touchend', e => {
+      e.preventDefault(); // sonst folgt zusätzlich ein Klick
+      const t = e.changedTouches[0], r = knopf.getBoundingClientRect(), rand = 12;
+      const drauf = t.clientX > r.left - rand && t.clientX < r.right + rand && t.clientY > r.top - rand && t.clientY < r.bottom + rand;
+      if (drauf && !knopf.disabled) tu();
+    }, { passive: false });
+    knopf.addEventListener('click', tu);
+  }
+
   function zeigeWahl() {
     for (const k of stifte.children) k.setAttribute('aria-checked', !radiert && k.dataset.farbe === gewaehlt);
     for (const k of $('staerken').children) k.setAttribute('aria-checked', +k.dataset.staerke === staerke);
@@ -261,11 +274,11 @@
     for (const art of ['pointerdown', 'click']) k.addEventListener(art, () => { gewaehlt = wert; radiert = false; zeigeWahl(); });
     stifte.append(k);
   }
-  for (const k of $('staerken').children) k.addEventListener('click', () => { staerke = +k.dataset.staerke; zeigeWahl(); });
-  $('radierer').addEventListener('click', () => { radiert = !radiert; zeigeWahl(); });
-  $('rueckgaengig').addEventListener('click', () => { if (offen?.kannZurueck() && !offen.malt?.()) offen.zurueck(); });
-  $('teilen').addEventListener('click', sichereBild);
-  $('zurueck').addEventListener('click', () => { location.hash = ''; });
+  for (const k of $('staerken').children) antippen(k, () => { staerke = +k.dataset.staerke; zeigeWahl(); });
+  antippen($('radierer'), () => { radiert = !radiert; zeigeWahl(); });
+  antippen($('rueckgaengig'), () => { if (offen?.kannZurueck() && !offen.malt?.()) offen.zurueck(); });
+  antippen($('teilen'), sichereBild);
+  antippen($('zurueck'), () => { location.hash = ''; });
 
   let halten = 0;
   const loslassen = () => { clearTimeout(halten); $('neu').classList.remove('haelt'); };
