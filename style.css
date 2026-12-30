@@ -24,7 +24,7 @@ button:focus-visible { outline: 3px solid #fff; outline-offset: 2px; }
 .karte.leer svg { padding: 13%; }
 
 /* Malansicht */
-#malen { height: 100%; display: flex; overflow: hidden; touch-action: none; padding: var(--oben) 0 0 var(--links); }
+#malen { height: 100%; display: flex; overflow: hidden; overflow: clip; touch-action: none; padding: var(--oben) 0 0 var(--links); }
 #tisch { flex: 1; min-width: 0; min-height: 0; margin: 10px; display: grid; place-items: center; container-type: size; }
 #blatt {
   --ar: 1; position: relative; width: min(100cqw, 100cqh * var(--ar)); aspect-ratio: var(--ar);
@@ -54,7 +54,7 @@ button:focus-visible { outline: 3px solid #fff; outline-offset: 2px; }
 #neu.haelt::before { --voll: 360deg; transition: --voll .9s linear; }
 
 /* Buntstifte: im Querformat rechts, Spitze zeigt zum Blatt */
-#stifte { display: grid; flex: none; width: calc(118px + var(--rechts)); padding: 8px 0; grid-template-rows: repeat(16, minmax(0, 1fr)); }
+#stifte { display: grid; flex: none; width: calc(118px + var(--rechts)); padding: 8px 0; grid-template-rows: repeat(var(--n, 16), minmax(0, 1fr)); }
 .stift { display: block; padding: 2px 0; touch-action: none; min-width: 0; min-height: 0; }
 .stift i {
   display: block; position: relative; width: 100%; height: 100%;
@@ -76,7 +76,7 @@ button:focus-visible { outline: 3px solid #fff; outline-offset: 2px; }
   #werkzeug button { --k: 58px; height: auto; min-width: 0; min-height: 0; }
   #zurueck { margin: 0 auto 0 0; }
   #neu { margin: 0 0 0 auto; }
-  #stifte { width: 100%; height: calc(118px + var(--unten)); padding: 0 8px; grid-template: 1fr / repeat(16, minmax(0, 1fr)); }
+  #stifte { width: 100%; height: calc(118px + var(--unten)); padding: 0 8px; grid-template: 1fr / repeat(var(--n, 16), minmax(0, 1fr)); }
   .stift { padding: 0 2px; }
   .stift i { --quer: 90deg; transform: translateY(34px); clip-path: polygon(50% 0, 100% 34px, 100% 100%, 0 100%, 0 34px); }
   .stift i::before { clip-path: polygon(0 0, 100% 0, 100% 34px, 83% 28px, 67% 34px, 50% 28px, 33% 34px, 17% 28px, 0 34px); }
@@ -85,7 +85,23 @@ button:focus-visible { outline: 3px solid #fff; outline-offset: 2px; }
 /* Schmale Geräte: zwei Reihen, damit die Stifte breit genug bleiben */
 @media (orientation: portrait) and (max-width: 640px) {
   #werkzeug { gap: 6px; padding: 10px 10px 0; }
-  #stifte { height: 170px; grid-template: 1fr 1fr / repeat(8, minmax(0, 1fr)); overflow: hidden; }
+  #stifte { height: 170px; grid-template: 1fr 1fr / repeat(calc(var(--n, 16) / 2), minmax(0, 1fr)); overflow: hidden; }
   .stift { min-height: 85px; overflow: hidden; }
 }
-@media (prefers-reduced-motion: reduce) { .stift i { transition: none; } }
+
+/* Malen nach Zahlen */
+.zahlen :is([data-staerke], #radierer, #eimer, #spiegel, #hilfslinien) { display: none !important; }
+.stift b { position: absolute; z-index: 1; top: 50%; left: 62px; width: 34px; height: 34px; margin: -17px; border-radius: 50%; background: #fff; color: #174a54; display: grid; place-items: center; font: 700 20px/1 system-ui, sans-serif; }
+.stift[data-fertig] b { font-size: 0; }
+.stift[data-fertig] b::before { content: "✓"; font-size: 22px; }
+.stift[data-fertig]:not([aria-checked=true]) { opacity: .45; }
+.wackelt { animation: wackeln .5s; }
+@keyframes wackeln { 20%, 60% { transform: translate(-7px, -7px); } 40%, 80% { transform: translate(5px, 5px); } }
+.marke { position: absolute; right: 4%; bottom: 4%; display: flex; gap: 3px; padding: 4px; border-radius: 20px; background: #fff; box-shadow: 0 0 0 2px #174a54; pointer-events: none; }
+.marke i { width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; color: #fff; font: 700 14px/1 system-ui, sans-serif; text-shadow: 0 0 3px #0009; }
+.feier { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+.feier i { position: absolute; top: -30px; width: 16px; height: 24px; border-radius: 3px; animation: fallen 2.4s ease-in both; }
+@keyframes fallen { to { transform: translateY(110cqh) rotate(540deg); } }
+@media (orientation: portrait) { .stift b { top: 60px; left: 50%; } }
+@media (orientation: portrait) and (max-width: 640px) { .zahlen #stifte { height: 200px; } .zahlen .stift { min-height: 100px; } .stift b { top: 48px; width: 28px; height: 28px; margin: -14px; font-size: 16px; } }
+@media (prefers-reduced-motion: reduce) { .stift i { transition: none; } .wackelt { animation: none; } .feier { display: none; } }

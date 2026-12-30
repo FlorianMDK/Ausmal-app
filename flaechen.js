@@ -56,6 +56,36 @@ function findeFlaechen(pixel, seite, minPixel = 400) {
   return { karte, anzahl, rahmen, groesse, mx, my };
 }
 
+// Der Punkt jeder Fläche, der am weitesten vom Rand entfernt ist: dort passt die Zahl hin.
+// Ergebnis: mitten[nr] = [x, y, abstand] in Pixeln
+function findeMitten({ karte, anzahl, mx, my }, pixel, seite) {
+  const n = seite * seite, weit = new Uint16Array(n);
+  // Zwei Durchgänge; gerade Schritte zählen 5, schräge 7. Bildrand und schwarze Linien sind auch ein Rand.
+  const pruefe = (p, q, kosten) => { const w = karte[q] === karte[p] ? weit[q] + kosten : kosten; if (w < weit[p]) weit[p] = w; };
+  for (let p = 0; p < n; p++) {
+    const x = p % seite;
+    weit[p] = x === 0 || x === seite - 1 || p < seite || p >= n - seite || pixel[p * 4] < 128 ? 5 : 65535;
+    if (weit[p] === 5) continue;
+    pruefe(p, p - 1, 5); pruefe(p, p - seite, 5); pruefe(p, p - seite - 1, 7); pruefe(p, p - seite + 1, 7);
+  }
+  const mitten = Array.from({ length: anzahl + 1 }, () => [0, 0, 0]);
+  for (let p = n - 1; p >= 0; p--) {
+    if (weit[p] !== 5) { pruefe(p, p + 1, 5); pruefe(p, p + seite, 5); pruefe(p, p + seite + 1, 7); pruefe(p, p + seite - 1, 7); }
+    const m = mitten[karte[p]];
+    if (weit[p] / 5 > m[2]) { m[0] = p % seite; m[1] = (p / seite) | 0; m[2] = weit[p] / 5; }
+  }
+  // Bei langen Streifen passen viele Punkte gleich gut: dann den nächsten zum Schwerpunkt.
+  const nah = new Float64Array(anzahl + 1).fill(Infinity);
+  const bester = mitten.map(m => m[2]);
+  for (let p = 0; p < n; p++) {
+    const nr = karte[p];
+    if (weit[p] / 5 < bester[nr] * .94) continue;
+    const x = p % seite, y = (p / seite) | 0, w = (x - mx[nr]) ** 2 + (y - my[nr]) ** 2;
+    if (w < nah[nr]) { nah[nr] = w; mitten[nr] = [x, y, weit[p] / 5]; }
+  }
+  return mitten;
+}
+
 // Alle Flächen, die beim Spiegeln mit der Fläche nr zusammengehören, nr eingeschlossen.
 // teile 2: links und rechts, 4: dazu oben und unten, 8: dazu die Diagonalen.
 // Bei Mandalas (rundum) füllt 8 alle gleichen Flächen im selben Abstand zur Mitte,

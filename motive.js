@@ -1,9 +1,11 @@
 // Motive zeichnen auf eine Fläche von 1000 x 1000 Einheiten.
 // Jede Form wird weiß gefüllt und schwarz umrandet, von hinten nach vorn.
 // So verdecken vordere Formen die hinteren und jede Fläche ist geschlossen.
-function zeichner(g) {
+// farben: nur für Malen nach Zahlen, dann füllt z.f(nummer) mit der richtigen Farbe.
+function zeichner(g, farben) {
   const TAU = Math.PI * 2;
   const z = {
+    f(nr) { if (farben) g.fillStyle = nr ? farben[nr - 1][1] : '#fff'; },
     form() { g.fill(); g.stroke(); },
     kreis(x, y, r) { z.oval(x, y, r, r); },
     oval(x, y, rx, ry, grad = 0) { g.beginPath(); g.ellipse(x, y, rx, ry, grad * TAU / 360, 0, TAU); z.form(); },
@@ -223,7 +225,7 @@ const MOTIVE = [
 ];
 
 const STRICH = 5;
-function zeichneMotiv(motiv, g, seite) {
+function zeichneMotiv(motiv, g, seite, bunt = false) {
   g.fillStyle = '#fff';
   g.fillRect(0, 0, seite, seite);
   g.save();
@@ -231,6 +233,6 @@ function zeichneMotiv(motiv, g, seite) {
   g.lineWidth = STRICH;
   g.lineJoin = g.lineCap = 'round';
   g.strokeStyle = '#000';
-  motiv.zeichne(zeichner(g));
+  motiv.zeichne(zeichner(g, bunt && motiv.farben));
   g.restore();
 }

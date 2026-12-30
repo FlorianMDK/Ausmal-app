@@ -15,7 +15,7 @@
   const schicht = $('schicht').getContext('2d', { willReadFrequently: true }); // Freihand im Motiv
   const linien = $('linien').getContext('2d', { willReadFrequently: true });
 
-  let gewaehlt = FARBEN[0][1], staerke = 24, radiert = false, eimer = false, spiegel = 1;
+  let gewaehlt = FARBEN[0][1], freieWahl = gewaehlt, staerke = 24, radiert = false, eimer = false, spiegel = 1;
   let offen = null; // das geöffnete Bild: motivBlatt(...) oder freiesBlatt(...)
 
   const groesse = (g, b, h) => { g.canvas.width = b; g.canvas.height = h; };
@@ -30,6 +30,7 @@
     zeichneMotiv(motiv, linien, SEITE);
     const bild = linien.getImageData(0, 0, SEITE, SEITE), p = bild.data;
     const flaechen = findeFlaechen(p, SEITE), { karte, rahmen } = flaechen;
+    const zahlen = motiv.farben && zahlenfelder(motiv, flaechen, p);
     // Weiß wird durchsichtig, übrig bleibt nur die geglättete schwarze Linie.
     for (let i = 0; i < p.length; i += 4) { p[i + 3] = 255 - p[i]; p[i] = p[i + 1] = p[i + 2] = 0; }
     linien.putImageData(bild, 0, 0);
@@ -42,6 +43,7 @@
     if (alteStriche) { grund.drawImage(alteStriche, 0, 0); schicht.drawImage(alteStriche, 0, 0); }
     const wische = g => g.clearRect(0, 0, SEITE, SEITE);
     function neuZeichnen() {
+      if (zahlen) return zeigeZahlen();
       wische(schicht);
       schicht.drawImage(grund.canvas, 0, 0);
       for (const s of schritte) if (s.leeren) wische(schicht); else if (s.punkte) ganz(schicht, s);
@@ -90,10 +92,41 @@
     // Gespeichert sind Tipp-Punkte statt Flächennummern: das übersteht kleine Änderungen am Motiv.
     for (const e of stand?.punkte ?? []) male(flaeche(e[0], e[1]), e);
 
+    // Malen nach Zahlen: offene Felder zeigen ihre Zahl, die der gewählten Farbe hervorgehoben.
+    function zeigeZahlen() {
+      wische(schicht);
+      schicht.textAlign = 'center'; schicht.textBaseline = 'middle';
+      const offeneFelder = motiv.farben.map(() => 0);
+      for (const { nr, zahl, x, y, platz } of zahlen) {
+        if (gefuellt.has(nr)) continue;
+        offeneFelder[zahl - 1]++;
+        const an = motiv.farben[zahl - 1][1] === gewaehlt, r = Math.min(platz * .92, 34);
+        if (an) { schicht.fillStyle = '#1f5f6b'; schicht.beginPath(); schicht.arc(x, y, r, 0, Math.PI * 2); schicht.fill(); }
+        schicht.fillStyle = an ? '#fff' : '#5b6266';
+        schicht.font = `700 ${Math.round(r * (zahl > 9 ? 1.15 : 1.4))}px system-ui, sans-serif`;
+        schicht.fillText(zahl, x, y + r * .06);
+      }
+      for (const k of stifte.children) k.toggleAttribute('data-fertig', !offeneFelder[k.dataset.zahl - 1]);
+      return offeneFelder;
+    }
+    // Winzige Felder ohne Platz für eine Zahl sind von Anfang an fertig.
+    if (zahlen) for (const f of zahlen.winzig) { male(f.nr, [0, 0, motiv.farben[f.zahl - 1][1]]); gefuellt.delete(f.nr); }
+
     return {
-      id: motiv.id, name: motiv.name, seiten: 1,
+      id: motiv.id, name: motiv.name, seiten: 1, farben: motiv.farben,
+      farbeGewaehlt() { if (zahlen) zeigeZahlen(); },
+      naechsteFarbe() { const n = zeigeZahlen().findIndex(n => n > 0); return motiv.farben[Math.max(0, n)][1]; },
       tippe(x, y) {
         const getippt = flaeche(x, y);
+        if (zahlen) {
+          const feld = zahlen.find(f => f.nr === getippt);
+          if (!feld || gefuellt.has(getippt)) return;
+          if (motiv.farben[feld.zahl - 1][1] !== gewaehlt) return wackle(feld.zahl);
+          male(getippt, [x, y, gewaehlt]);
+          merke({ vorher: [[getippt, undefined]] });
+          if (zeigeZahlen().every(n => n === 0)) feiere();
+          return;
+        }
         const neu = zwillinge(flaechen, getippt, spiegel, SEITE, motiv.id.startsWith('mandala')).filter(nr => (gefuellt.get(nr)?.[2] ?? '#ffffff') !== gewaehlt);
         if (!neu.length) return;
         const vorher = neu.map(nr => [nr, gefuellt.get(nr)]);
@@ -104,7 +137,7 @@
       zurueck() {
         const s = schritte.pop();
         for (const [nr, e] of s.vorher ?? []) male(nr, e);
-        if (s.punkte || s.leeren) neuZeichnen();
+        if (s.punkte || s.leeren || zahlen) neuZeichnen();
         geaendert();
       },
       ...pinsel(schicht, true, neuZeichnen, merke),
@@ -114,10 +147,45 @@
         for (const [nr] of vorher) male(nr);
         wische(schicht);
         merke({ vorher, leeren: true });
+        if (zahlen) zeigeZahlen();
       },
       istLeer: () => gefuellt.size === 0 && ohneStriche(),
       stand: () => ({ art: 'motiv', punkte: [...gefuellt.values()], blob: ohneStriche() ? undefined : alsBlob(schicht.canvas) }),
     };
+  }
+
+  // ---------- Malen nach Zahlen ----------
+
+  // Zu jedem Feld die Zahl und der Punkt, an dem sie steht. Die richtige Farbe
+  // kommt aus derselben Zeichnung, einmal bunt gezeichnet.
+  function zahlenfelder(motiv, flaechen, pixel) {
+    const klein = SEITE / 2, g = neuesCanvas(klein, klein);
+    zeichneMotiv(motiv, g, klein, true);
+    const bunt = g.getImageData(0, 0, klein, klein).data, felder = [];
+    felder.winzig = [];
+    const rgb = motiv.farben.map(([, wert]) => parseInt(wert.slice(1), 16));
+    findeMitten(flaechen, pixel, SEITE).forEach(([x, y, platz], nr) => {
+      if (!nr) return;
+      const i = ((y >> 1) * klein + (x >> 1)) * 4;
+      const zahl = rgb.indexOf(bunt[i] << 16 | bunt[i + 1] << 8 | bunt[i + 2]) + 1;
+      if (zahl) (platz < 11 ? felder.winzig : felder).push({ nr, zahl, x, y, platz });
+    });
+    return felder;
+  }
+  function wackle(zahl) {
+    const k = stifte.children[zahl - 1];
+    k.classList.remove('wackelt'); void k.offsetWidth; k.classList.add('wackelt');
+  }
+  function feiere() {
+    const f = document.createElement('div');
+    f.className = 'feier';
+    for (let i = 0; i < 40; i++) {
+      const p = document.createElement('i');
+      p.style.cssText = `left:${Math.random() * 100}%;background:${FARBEN[i % 13][1]};animation-delay:${Math.random() * .8}s`;
+      f.append(p);
+    }
+    blatt.append(f);
+    setTimeout(() => f.remove(), 3500);
   }
 
   // ---------- Freies Malen ----------
@@ -384,16 +452,32 @@
     $('spiegel').setAttribute('aria-label', 'Spiegeln: ' + { 1: 'aus', 2: 'halb', 4: 'viertel', 8: 'achtel' }[spiegel]);
     $('spiegel').dataset.teile = $('hilfslinien').dataset.teile = spiegel;
   }
-  for (const [name, wert] of FARBEN) {
+  // Ohne nummeriert: die 16 Standardfarben. Mit: nur die Farben des Bildes samt Zahl.
+  let palette = null;
+  function baueStifte(farben, nummeriert) {
+    if (palette === farben) return;
+    palette = farben;
+    stifte.replaceChildren(...farben.map(([name, wert], i) => stift(name, wert, nummeriert && i + 1)));
+    stifte.style.setProperty('--n', farben.length);
+  }
+  function stift(name, wert, zahl) {
     const k = document.createElement('button');
     k.className = 'stift';
     k.dataset.farbe = wert;
     k.setAttribute('role', 'radio');
     k.setAttribute('aria-label', name);
     k.style.setProperty('--c', wert);
-    k.append(document.createElement('i'));
-    for (const art of ['pointerdown', 'click']) k.addEventListener(art, () => { gewaehlt = wert; radiert = false; zeigeWahl(); });
-    stifte.append(k);
+    const holz = document.createElement('i');
+    if (zahl) {
+      k.dataset.zahl = zahl;
+      k.setAttribute('aria-label', `${zahl}: ${name}`);
+      const schild = document.createElement('b');
+      schild.textContent = zahl;
+      holz.append(schild);
+    }
+    k.append(holz);
+    for (const art of ['pointerdown', 'click']) k.addEventListener(art, () => { gewaehlt = wert; if (!zahl) freieWahl = wert; radiert = false; zeigeWahl(); offen?.farbeGewaehlt?.(); });
+    return k;
   }
   for (const k of $('staerken').children) antippen(k, () => { staerke = +k.dataset.staerke; eimer = false; zeigeWahl(); });
   antippen($('spiegel'), () => { spiegel = spiegel === 8 ? 1 : spiegel * 2; zeigeWahl(); });
@@ -436,9 +520,15 @@
     const neu = karte('neu', 'Neues weißes Blatt', leer.firstChild);
     neu.classList.add('leer');
     const freie = [...speicher.bilder.values()].filter(b => b.art === 'frei').sort((a, b) => b.zeit - a.zeit);
+    const mandala = m => m.id.startsWith('mandala');
+    const reihe = [...MOTIVE.filter(m => !mandala(m)), ...MOTIVE.filter(mandala)]; // Mandalas zuletzt
     $('start').replaceChildren(neu,
       ...freie.map(b => karte(b.id, 'Freies Blatt', vorschau(b.id))),
-      ...MOTIVE.map(m => karte(m.id, m.name, vorschau(m.id, m))));
+      ...reihe.map(m => {
+        const k = karte(m.id, m.name, vorschau(m.id, m));
+        if (m.farben) k.insertAdjacentHTML('beforeend', '<span class="marke">' + [0, 1, 2].map(i => `<i style="background:${m.farben[i + 2][1]}">${i + 1}</i>`).join('') + '</span>');
+        return k;
+      }));
   }
 
   // Die Adresse bestimmt die Ansicht, so funktioniert auch "Zurück" im Browser.
@@ -457,6 +547,7 @@
       return;
     }
     // Zuerst die Ansicht zeigen, dann steht fest, wie viel Platz für das Blatt bleibt.
+    blatt.querySelector('.feier')?.remove();
     blatt.style.visibility = 'hidden'; // bis das Bild geladen ist
     $('start').hidden = true; $('malen').hidden = false;
     let neu;
@@ -472,6 +563,10 @@
     neu.zeige?.();
     offen = neu;
     radiert = false;
+    baueStifte(neu.farben ?? FARBEN, !!neu.farben);
+    gewaehlt = neu.farben ? neu.naechsteFarbe() : freieWahl;
+    neu.farbeGewaehlt?.();
+    $('malen').classList.toggle('zahlen', !!neu.farben);
     eimer = !!motiv; // Motive beginnen mit Füllen, ein weißes Blatt mit Freihand
     blatt.style.setProperty('--ar', neu.seiten);
     blatt.style.visibility = '';
