@@ -12,6 +12,7 @@
   const $ = id => document.getElementById(id);
   const blatt = $('blatt'), stifte = $('stifte');
   const farbe = $('farbe').getContext('2d', { willReadFrequently: true });
+  const schicht = $('schicht').getContext('2d', { willReadFrequently: true }); // Freihand im Motiv
   const linien = $('linien').getContext('2d', { willReadFrequently: true });
 
   let gewaehlt = FARBEN[0][1], staerke = 24, radiert = false, eimer = false, spiegel = 1;
@@ -22,8 +23,10 @@
 
   // ---------- Ausmalen ----------
 
-  function motivBlatt(motiv, stand) {
-    groesse(farbe, SEITE, SEITE); groesse(linien, SEITE, SEITE);
+  // Ein Motiv hat drei Lagen: unten die gefüllten Flächen, darüber die Freihand-Striche,
+  // oben die schwarzen Linien. So bleibt beides erhalten, egal in welcher Reihenfolge gemalt wird.
+  function motivBlatt(motiv, stand, alteStriche) {
+    groesse(farbe, SEITE, SEITE); groesse(schicht, SEITE, SEITE); groesse(linien, SEITE, SEITE);
     zeichneMotiv(motiv, linien, SEITE);
     const bild = linien.getImageData(0, 0, SEITE, SEITE), p = bild.data;
     const flaechen = findeFlaechen(p, SEITE), { karte, rahmen } = flaechen;
@@ -32,7 +35,21 @@
     linien.putImageData(bild, 0, 0);
 
     const gefuellt = new Map(); // Fläche -> [x, y, farbe], x und y von 0 bis 1
-    const schritte = [];        // je Schritt die vorherigen Einträge [[fläche, eintrag]]
+    // Schritte fürs Rückgängig: Striche aus pinsel() oder { vorher: [[fläche, eintrag]], leeren }
+    const schritte = [];
+    const grund = neuesCanvas(SEITE, SEITE); // Striche, die nicht mehr rückgängig gemacht werden können
+    let grundLeer = !alteStriche;
+    if (alteStriche) { grund.drawImage(alteStriche, 0, 0); schicht.drawImage(alteStriche, 0, 0); }
+    const wische = g => g.clearRect(0, 0, SEITE, SEITE);
+    function neuZeichnen() {
+      wische(schicht);
+      schicht.drawImage(grund.canvas, 0, 0);
+      for (const s of schritte) if (s.leeren) wische(schicht); else if (s.punkte) ganz(schicht, s);
+    }
+    function ohneStriche() {
+      const ab = schritte.findLastIndex(s => s.leeren);
+      return (ab >= 0 || grundLeer) && !schritte.slice(ab + 1).some(s => s.punkte && !s.radiert);
+    }
 
     function male(nr, eintrag) {
       const wert = eintrag ? eintrag[2] : '#ffffff';
@@ -49,7 +66,11 @@
     }
     function merke(schritt) {
       schritte.push(schritt);
-      if (schritte.length > MAX_SCHRITTE) schritte.shift();
+      if (schritte.length > MAX_SCHRITTE) {
+        const alt = schritte.shift();
+        if (alt.leeren) { wische(grund); grundLeer = true; }
+        if (alt.punkte) { ganz(grund, alt); if (!alt.radiert) grundLeer = false; }
+      }
       geaendert();
     }
     const flaeche = (x, y) => karte[Math.min(SEITE - 1, Math.floor(y * SEITE)) * SEITE + Math.min(SEITE - 1, Math.floor(x * SEITE))];
@@ -75,20 +96,27 @@
         const getippt = flaeche(x, y);
         const neu = zwillinge(flaechen, getippt, spiegel, SEITE, motiv.id.startsWith('mandala')).filter(nr => (gefuellt.get(nr)?.[2] ?? '#ffffff') !== gewaehlt);
         if (!neu.length) return;
-        const schritt = neu.map(nr => [nr, gefuellt.get(nr)]);
+        const vorher = neu.map(nr => [nr, gefuellt.get(nr)]);
         for (const nr of neu) male(nr, [...(nr === getippt ? [x, y] : punktIn(nr)), gewaehlt]);
-        merke(schritt);
+        merke({ vorher });
       },
       kannZurueck: () => schritte.length > 0,
-      zurueck() { for (const [nr, e] of schritte.pop()) male(nr, e); geaendert(); },
-      leere() {
-        if (!gefuellt.size) return;
-        const alle = [...gefuellt];
-        for (const [nr] of alle) male(nr);
-        merke(alle);
+      zurueck() {
+        const s = schritte.pop();
+        for (const [nr, e] of s.vorher ?? []) male(nr, e);
+        if (s.punkte || s.leeren) neuZeichnen();
+        geaendert();
       },
-      istLeer: () => gefuellt.size === 0,
-      stand: () => ({ art: 'motiv', punkte: [...gefuellt.values()] }),
+      ...pinsel(schicht, true, neuZeichnen, merke),
+      leere() {
+        if (!gefuellt.size && ohneStriche()) return;
+        const vorher = [...gefuellt];
+        for (const [nr] of vorher) male(nr);
+        wische(schicht);
+        merke({ vorher, leeren: true });
+      },
+      istLeer: () => gefuellt.size === 0 && ohneStriche(),
+      stand: () => ({ art: 'motiv', punkte: [...gefuellt.values()], blob: ohneStriche() ? undefined : alsBlob(schicht.canvas) }),
     };
   }
 
@@ -96,7 +124,8 @@
 
   // Spiegelungen um die Blattmitte als [a, b, c, d]: halb nimmt die ersten 2, viertel 4, achtel alle 8.
   const SPIEGELUNGEN = [[1, 0, 0, 1], [-1, 0, 0, 1], [1, 0, 0, -1], [-1, 0, 0, -1], [0, 1, 1, 0], [0, -1, 1, 0], [0, 1, -1, 0], [0, -1, -1, 0]];
-  function gespiegelt(g, teile, zeichne) {
+  function gespiegelt(g, { teile, durch }, zeichne) {
+    g.globalCompositeOperation = durch ? 'destination-out' : 'source-over';
     const x = g.canvas.width / 2, y = g.canvas.height / 2;
     for (let i = 0; i < teile; i++) {
       const [a, b, c, d] = SPIEGELUNGEN[i];
@@ -104,11 +133,12 @@
       zeichne();
     }
     g.setTransform(1, 0, 0, 1, 0, 0);
+    g.globalCompositeOperation = 'source-over';
   }
 
   // Zeichnet den Abschnitt eines Strichs, der am Punkt i endet. Der Strich läuft
   // als Kurve durch die Mitten zwischen den Punkten, das glättet Ecken.
-  function abschnitt(g, s, i) { gespiegelt(g, s.teile, () => stueck(g, s, i)); }
+  function abschnitt(g, s, i) { gespiegelt(g, s, () => stueck(g, s, i)); }
   function stueck(g, s, i) {
     const p = s.punkte, a = p[i], breite = q => s.breite * (.35 + 1.3 * q[2]);
     g.strokeStyle = g.fillStyle = s.farbe;
@@ -125,8 +155,36 @@
     const n = s.punkte.length;
     if (n < 2) return;
     const a = s.punkte[n - 1], b = s.punkte[n - 2];
-    gespiegelt(g, s.teile, () => { g.beginPath(); g.moveTo((a[0] + b[0]) / 2, (a[1] + b[1]) / 2); g.lineTo(a[0], a[1]); g.stroke(); });
+    gespiegelt(g, s, () => { g.beginPath(); g.moveTo((a[0] + b[0]) / 2, (a[1] + b[1]) / 2); g.lineTo(a[0], a[1]); g.stroke(); });
   }
+  // Freihand auf der Zeichenfläche g. "durch" heißt: der Radierer macht durchsichtig statt weiß.
+  function pinsel(g, durch, neuZeichnen, merke) {
+    let aktuell = null;
+    return {
+      beginne(x, y, druck) {
+        aktuell = {
+          farbe: radiert ? '#ffffff' : gewaehlt, breite: radiert ? staerke * 2 : staerke, teile: spiegel,
+          radiert, durch: durch && radiert, punkte: [[x * g.canvas.width, y * g.canvas.height, druck]],
+        };
+        abschnitt(g, aktuell, 0);
+      },
+      weiter(x, y, druck) {
+        const p = aktuell.punkte, l = p.at(-1);
+        x *= g.canvas.width; y *= g.canvas.height;
+        if (Math.hypot(x - l[0], y - l[1]) < 1.5) return;
+        p.push([x, y, l[2] * .7 + druck * .3]);
+        abschnitt(g, aktuell, p.length - 1);
+      },
+      beende() { if (!aktuell) return; strichende(g, aktuell); const s = aktuell; aktuell = null; merke(s); },
+      verwirf() { if (!aktuell) return; aktuell = null; neuZeichnen(); },
+      malt: () => !!aktuell,
+    };
+  }
+  async function ladeBild(blob) {
+    const url = URL.createObjectURL(await blob), bild = new Image();
+    try { bild.src = url; await bild.decode(); return bild; } finally { URL.revokeObjectURL(url); }
+  }
+  const alsBlob = canvas => new Promise((gut, schlecht) => canvas.toBlob(x => x ? gut(x) : schlecht(new Error('Bild zu groß')), 'image/png'));
   function weiss(g) { g.fillStyle = '#fff'; g.fillRect(0, 0, g.canvas.width, g.canvas.height); }
   function ganz(g, s) {
     if (s.leeren) return weiss(g);
@@ -169,14 +227,12 @@
     const grund = neuesCanvas(b, h);
     weiss(grund);
     if (stand) {
-      const url = URL.createObjectURL(await stand.blob), bild = new Image();
-      try { bild.src = url; await bild.decode();
-        if (b !== stand.b || h !== stand.h) { grund.fillStyle = randfarbe(bild, stand.b, stand.h); grund.fillRect(0, 0, b, h); }
-        grund.drawImage(bild, Math.round((b - stand.b) / 2), Math.round((h - stand.h) / 2));
-      } finally { URL.revokeObjectURL(url); }
+      const bild = await ladeBild(stand.blob);
+      if (b !== stand.b || h !== stand.h) { grund.fillStyle = randfarbe(bild, stand.b, stand.h); grund.fillRect(0, 0, b, h); }
+      grund.drawImage(bild, Math.round((b - stand.b) / 2), Math.round((h - stand.h) / 2));
     }
     const striche = [];
-    let leerAmGrund = !stand, aktuell = null;
+    let leerAmGrund = !stand;
 
     function neuZeichnen() { farbe.drawImage(grund.canvas, 0, 0); for (const s of striche) ganz(farbe, s); }
     function merke(s) {
@@ -188,7 +244,7 @@
 
     return {
       id, name: 'Freies Blatt', seiten: b / h, frei: true,
-      zeige() { groesse(farbe, b, h); groesse(linien, 1, 1); neuZeichnen(); },
+      zeige() { groesse(farbe, b, h); groesse(linien, 1, 1); groesse(schicht, 1, 1); neuZeichnen(); },
       // Fülleimer: gespiegelt so, als würde in jedem Teil an der passenden Stelle getippt
       tippe(x, y) {
         const flecken = [];
@@ -201,24 +257,12 @@
         }
         if (flecken.length) merke({ flecken });
       },
-      beginne(x, y, druck) {
-        aktuell = { farbe: radiert ? '#ffffff' : gewaehlt, breite: radiert ? staerke * 2 : staerke, teile: spiegel, punkte: [[x * b, y * h, druck]] };
-        abschnitt(farbe, aktuell, 0);
-      },
-      weiter(x, y, druck) {
-        const p = aktuell.punkte, l = p.at(-1);
-        if (Math.hypot(x * b - l[0], y * h - l[1]) < 1.5) return;
-        p.push([x * b, y * h, l[2] * .7 + druck * .3]);
-        abschnitt(farbe, aktuell, p.length - 1);
-      },
-      beende() { if (!aktuell) return; strichende(farbe, aktuell); const s = aktuell; aktuell = null; merke(s); },
-      verwirf() { if (!aktuell) return; aktuell = null; neuZeichnen(); },
-      malt: () => !!aktuell,
+      ...pinsel(farbe, false, neuZeichnen, merke),
       kannZurueck: () => striche.length > 0,
       zurueck() { striche.pop(); neuZeichnen(); geaendert(); },
       leere() { if (istLeer()) return; weiss(farbe); merke({ leeren: true }); },
       istLeer,
-      stand: () => ({ art: 'frei', b, h, blob: new Promise((gut, schlecht) => farbe.canvas.toBlob(x => x ? gut(x) : schlecht(new Error('Bild zu groß')), 'image/png')) }),
+      stand: () => ({ art: 'frei', b, h, blob: alsBlob(farbe.canvas) }),
     };
   }
 
@@ -249,7 +293,7 @@
     weiss(g);
     g.imageSmoothingQuality = 'high';
     g.drawImage(farbe.canvas, 0, 0, g.canvas.width, g.canvas.height);
-    if (!offen.frei) g.drawImage(linien.canvas, 0, 0, g.canvas.width, g.canvas.height);
+    if (!offen.frei) for (const lage of [schicht, linien]) g.drawImage(lage.canvas, 0, 0, g.canvas.width, g.canvas.height);
     return g.canvas;
   }
   // Ohne Warten bis share(): Safari erlaubt das Teilen nur direkt nach dem Antippen.
@@ -279,7 +323,7 @@
     const [x, y] = ort(e), touch = e.pointerType === 'touch';
     if (e.pointerType === 'pen') { stiftZeit = e.timeStamp; stiftBenutzt = true; }
     if (offen.frei && eimer && touch && stiftBenutzt) return;
-    if (offen.frei && !eimer) {
+    if (!eimer) {
       // Der Stift hat Vorrang: ein Strich, den der Handballen begonnen hat, verschwindet.
       if (touch && (stiftBenutzt || maltMit !== null)) return;
       if (maltMit !== null) offen.verwirf();
@@ -305,7 +349,7 @@
     if (e.pointerId === maltMit) { maltMit = null; offen?.beende?.(); }
     const f = finger.get(e.pointerId);
     finger.delete(e.pointerId);
-    if (f?.gueltig && offen && (!offen.frei || eimer) && e.timeStamp - f.zeit < 600 && Math.hypot(e.clientX - f.x, e.clientY - f.y) < 20) offen.tippe(...ort(e));
+    if (f?.gueltig && offen && eimer && e.timeStamp - f.zeit < 600 && Math.hypot(e.clientX - f.x, e.clientY - f.y) < 20) offen.tippe(...ort(e));
   });
   addEventListener('pointercancel', e => {
     finger.delete(e.pointerId);
@@ -335,6 +379,7 @@
     for (const k of $('staerken').children) k.setAttribute('aria-checked', !eimer && +k.dataset.staerke === staerke);
     $('radierer').setAttribute('aria-pressed', radiert);
     $('eimer').setAttribute('aria-pressed', eimer);
+    $('hilfslinien').toggleAttribute('hidden', !offen?.frei && eimer);
     $('spiegel').setAttribute('aria-pressed', spiegel > 1);
     $('spiegel').setAttribute('aria-label', 'Spiegeln: ' + { 1: 'aus', 2: 'halb', 4: 'viertel', 8: 'achtel' }[spiegel]);
     $('spiegel').dataset.teile = $('hilfslinien').dataset.teile = spiegel;
@@ -407,29 +452,34 @@
     const motiv = MOTIVE.find(m => m.id === id), stand = speicher.bilder.get(id);
     if (!motiv && !/^blatt-\d+$/.test(id)) {
       $('malen').hidden = true; $('start').hidden = false;
-      groesse(farbe, 1, 1); groesse(linien, 1, 1);
+      groesse(farbe, 1, 1); groesse(linien, 1, 1); groesse(schicht, 1, 1);
       zeigeStart();
       return;
     }
-    // Zuerst die Werkzeuge zeigen, dann steht fest, wie viel Platz für das Blatt bleibt.
-    $('staerken').hidden = $('radierer').hidden = $('eimer').hidden = !!motiv;
+    // Zuerst die Ansicht zeigen, dann steht fest, wie viel Platz für das Blatt bleibt.
     blatt.style.visibility = 'hidden'; // bis das Bild geladen ist
     $('start').hidden = true; $('malen').hidden = false;
     let neu;
-    try { neu = motiv ? motivBlatt(motiv, stand) : await freiesBlatt(id, stand, $('tisch').clientWidth / $('tisch').clientHeight); }
+    try {
+      if (motiv) {
+        const striche = stand?.blob ? await ladeBild(stand.blob) : null;
+        if (nr !== wechsel) return;
+        neu = motivBlatt(motiv, stand, striche);
+      } else neu = await freiesBlatt(id, stand, $('tisch').clientWidth / $('tisch').clientHeight);
+    }
     catch (e) { console.warn('Bild nicht lesbar', e); if (nr === wechsel) location.hash = ''; return; }
     if (nr !== wechsel) return;
     neu.zeige?.();
     offen = neu;
-    radiert = eimer = false;
+    radiert = false;
+    eimer = !!motiv; // Motive beginnen mit Füllen, ein weißes Blatt mit Freihand
     blatt.style.setProperty('--ar', neu.seiten);
     blatt.style.visibility = '';
-    if (neu.frei) {
+    {
       const b = neu.seiten * 100, h = 100, m = 100; // Diagonalen im 45-Grad-Winkel durch die Mitte
       $('hilfslinien').setAttribute('viewBox', `0 0 ${b} ${h}`);
       $('hilfslinien').innerHTML = `<path class="s2" d="M${b / 2} 0V${h}"/><path class="s4" d="M0 ${h / 2}H${b}"/><path class="s8" d="M${b / 2 - m} ${h / 2 - m}l${2 * m} ${2 * m}M${b / 2 + m} ${h / 2 - m}l${-2 * m} ${2 * m}"/>`;
     }
-    $('hilfslinien').toggleAttribute('hidden', !neu.frei);
     $('rueckgaengig').disabled = true;
     zeigeWahl();
   }

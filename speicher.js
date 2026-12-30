@@ -1,5 +1,5 @@
 // Angefangene Bilder: im Arbeitsspeicher und dauerhaft in IndexedDB auf dem Gerät.
-// Motiv: { id, art: 'motiv', punkte: [[x, y, farbe]], bild, zeit }
+// Motiv: { id, art: 'motiv', punkte: [[x, y, farbe]], blob: Freihand-Striche oder nichts, bild, zeit }
 // Blatt: { id, art: 'frei', b, h, blob, bild, zeit }
 const speicher = {
   bilder: new Map(),
