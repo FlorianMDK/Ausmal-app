@@ -1,0 +1,47 @@
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; overflow: hidden; overscroll-behavior: none; }
+body {
+  display: flex; background: #1f5f6b; color-scheme: only light;
+  touch-action: none; user-select: none; -webkit-user-select: none;
+  -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent;
+}
+main { flex: 1; min-width: 0; min-height: 0; padding: 14px; display: grid; place-items: center; container-type: size; }
+#blatt {
+  position: relative; width: min(100cqw, 100cqh); aspect-ratio: 1;
+  background: #fff; border-radius: 6px; box-shadow: 0 6px 0 #174a54;
+  overflow: hidden; touch-action: none;
+}
+canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+
+/* Buntstifte: im Querformat rechts, Spitze zeigt zum Blatt */
+#stifte { display: grid; flex: none; width: 118px; padding: 8px 0; grid-template-rows: repeat(16, minmax(0, 1fr)); }
+.stift { appearance: none; border: 0; padding: 2px 0; margin: 0; background: none; touch-action: none; min-width: 0; min-height: 0; }
+.stift i {
+  display: block; position: relative; width: 100%; height: 100%;
+  transform: translateX(34px); transition: transform .12s ease-out;
+  background:
+    linear-gradient(var(--quer), #ffffff59 0 30%, #0000 30% 70%, #00000026 70%) , var(--c);
+  --quer: 180deg;
+  clip-path: polygon(0 50%, 34px 0, 100% 0, 100% 100%, 34px 100%);
+}
+.stift i::before { content: ""; position: absolute; inset: 0; background: #f0cfa0; clip-path: polygon(0 0, 34px 0, 28px 17%, 34px 33%, 28px 50%, 34px 67%, 28px 83%, 34px 100%, 0 100%); }
+.stift i::after { content: ""; position: absolute; inset: 0; background: var(--c); clip-path: polygon(0 0, 13px 0, 13px 100%, 0 100%); }
+.stift[aria-checked=true] i { transform: none; }
+.stift:focus { outline: none; }
+.stift:focus-visible { outline: 3px solid #fff; outline-offset: -3px; }
+
+/* Hochformat: Stifte unten, Spitze nach oben */
+@media (orientation: portrait) {
+  body { flex-direction: column; }
+  #stifte { width: 100%; height: 118px; padding: 0 8px; grid-template: 1fr / repeat(16, minmax(0, 1fr)); }
+  .stift { padding: 0 2px; }
+  .stift i { --quer: 90deg; transform: translateY(34px); clip-path: polygon(50% 0, 100% 34px, 100% 100%, 0 100%, 0 34px); }
+  .stift i::before { clip-path: polygon(0 0, 100% 0, 100% 34px, 83% 28px, 67% 34px, 50% 28px, 33% 34px, 17% 28px, 0 34px); }
+  .stift i::after { clip-path: polygon(0 0, 100% 0, 100% 13px, 0 13px); }
+}
+/* Schmale Geräte: zwei Reihen, damit die Stifte breit genug bleiben */
+@media (orientation: portrait) and (max-width: 640px) {
+  #stifte { height: 170px; grid-template: 1fr 1fr / repeat(8, minmax(0, 1fr)); overflow: hidden; }
+  .stift { min-height: 85px; overflow: hidden; }
+}
+@media (prefers-reduced-motion: reduce) { .stift i { transition: none; } }
