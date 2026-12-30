@@ -1,85 +1,254 @@
 {
-  const SEITE = 1800; // Auflösung des Blatts in Pixeln
+  const SEITE = 1800;               // Motive: Auflösung des Blatts in Pixeln
+  const LANG = 2000, KURZ = 1500;   // freies Blatt
+  const MAX_SCHRITTE = 30;          // so oft geht Rückgängig
   const FARBEN = [
     ['Rot', '#e3262e'], ['Orange', '#f57c1f'], ['Gelb', '#ffd21f'], ['Hellgrün', '#9bd13c'],
     ['Grün', '#2f9e44'], ['Türkis', '#1fc2b4'], ['Hellblau', '#6cc5f5'], ['Blau', '#2463d1'],
     ['Lila', '#7b3fc4'], ['Flieder', '#c79be8'], ['Pink', '#ee3f9b'], ['Rosa', '#ffb0cb'],
     ['Hautfarbe', '#f7c9a3'], ['Braun', '#8a5230'], ['Grau', '#9aa0a6'], ['Weiß', '#ffffff'],
   ];
-  const blatt = document.getElementById('blatt');
-  const farbe = document.getElementById('farbe').getContext('2d');
-  const linien = document.getElementById('linien').getContext('2d', { willReadFrequently: true });
-  const stifte = document.getElementById('stifte');
-  let gewaehlt = FARBEN[0][1];
-  let flaechen;
+  const $ = id => document.getElementById(id);
+  const blatt = $('blatt'), stifte = $('stifte');
+  const farbe = $('farbe').getContext('2d', { willReadFrequently: true });
+  const linien = $('linien').getContext('2d', { willReadFrequently: true });
 
-  function ladeMotiv(name) {
-    for (const g of [farbe, linien]) { g.canvas.width = g.canvas.height = SEITE; }
-    linien.fillStyle = '#fff';
-    linien.fillRect(0, 0, SEITE, SEITE);
-    linien.save();
-    linien.scale(SEITE / 1000, SEITE / 1000);
-    linien.lineWidth = 5;
-    linien.lineJoin = linien.lineCap = 'round';
-    linien.strokeStyle = '#000';
-    MOTIVE[name](linien);
-    linien.restore();
+  let gewaehlt = FARBEN[0][1], staerke = 24, radiert = false;
+  let offen = null; // das geöffnete Bild: motivBlatt(...) oder freiesBlatt(...)
+
+  const groesse = (g, b, h) => { g.canvas.width = b; g.canvas.height = h; };
+  const neuesCanvas = (b, h) => { const g = document.createElement('canvas').getContext('2d'); groesse(g, b, h); return g; };
+
+  // ---------- Ausmalen ----------
+
+  function motivBlatt(motiv, stand) {
+    groesse(farbe, SEITE, SEITE); groesse(linien, SEITE, SEITE);
+    zeichneMotiv(motiv, linien, SEITE);
     const bild = linien.getImageData(0, 0, SEITE, SEITE), p = bild.data;
-    flaechen = findeFlaechen(p, SEITE);
+    const { karte, rahmen } = findeFlaechen(p, SEITE);
     // Weiß wird durchsichtig, übrig bleibt nur die geglättete schwarze Linie.
     for (let i = 0; i < p.length; i += 4) { p[i + 3] = 255 - p[i]; p[i] = p[i + 1] = p[i + 2] = 0; }
     linien.putImageData(bild, 0, 0);
-  }
 
-  function fuelle(e) {
-    const r = blatt.getBoundingClientRect();
-    const x = Math.floor((e.clientX - r.left) / r.width * SEITE);
-    const y = Math.floor((e.clientY - r.top) / r.height * SEITE);
-    if (x < 0 || y < 0 || x >= SEITE || y >= SEITE) return;
-    const nr = flaechen.karte[y * SEITE + x];
-    const [x0, y0, x1, y1] = flaechen.rahmen[nr];
-    const b = x1 - x0 + 1, h = y1 - y0 + 1;
-    const bild = farbe.getImageData(x0, y0, b, h), ziel = new Uint32Array(bild.data.buffer);
-    const c = parseInt(gewaehlt.slice(1), 16);
-    const wert = (255 << 24 | (c & 255) << 16 | (c & 0xff00) | c >> 16) >>> 0;
-    for (let j = 0; j < h; j++) {
-      const zeile = (y0 + j) * SEITE + x0;
-      for (let i = 0; i < b; i++) if (flaechen.karte[zeile + i] === nr) ziel[j * b + i] = wert;
+    const gefuellt = new Map(); // Fläche -> [x, y, farbe], x und y von 0 bis 1
+    const schritte = [];        // je Schritt die vorherigen Einträge [[fläche, eintrag]]
+
+    function male(nr, eintrag) {
+      const wert = eintrag ? eintrag[2] : '#ffffff';
+      if (eintrag && wert !== '#ffffff') gefuellt.set(nr, eintrag); else gefuellt.delete(nr);
+      const [x0, y0, x1, y1] = rahmen[nr], b = x1 - x0 + 1, h = y1 - y0 + 1;
+      const teil = farbe.getImageData(x0, y0, b, h), ziel = new Uint32Array(teil.data.buffer);
+      const c = parseInt(wert.slice(1), 16);
+      const rgba = (255 << 24 | (c & 255) << 16 | (c & 0xff00) | c >> 16) >>> 0;
+      for (let j = 0; j < h; j++) {
+        const zeile = (y0 + j) * SEITE + x0;
+        for (let i = 0; i < b; i++) if (karte[zeile + i] === nr) ziel[j * b + i] = rgba;
+      }
+      farbe.putImageData(teil, x0, y0);
     }
-    farbe.putImageData(bild, x0, y0);
+    function merke(schritt) {
+      schritte.push(schritt);
+      if (schritte.length > MAX_SCHRITTE) schritte.shift();
+      geaendert();
+    }
+    const flaeche = (x, y) => karte[Math.min(SEITE - 1, Math.floor(y * SEITE)) * SEITE + Math.min(SEITE - 1, Math.floor(x * SEITE))];
+
+    // Gespeichert sind Tipp-Punkte statt Flächennummern: das übersteht kleine Änderungen am Motiv.
+    for (const e of stand?.punkte ?? []) male(flaeche(e[0], e[1]), e);
+
+    return {
+      id: motiv.id, name: motiv.name, seiten: 1,
+      tippe(x, y) {
+        const nr = flaeche(x, y), vorher = gefuellt.get(nr);
+        if ((vorher ? vorher[2] : '#ffffff') === gewaehlt) return;
+        male(nr, [x, y, gewaehlt]);
+        merke([[nr, vorher]]);
+      },
+      kannZurueck: () => schritte.length > 0,
+      zurueck() { for (const [nr, e] of schritte.pop()) male(nr, e); geaendert(); },
+      leere() {
+        if (!gefuellt.size) return;
+        const alle = [...gefuellt];
+        for (const [nr] of alle) male(nr);
+        merke(alle);
+      },
+      istLeer: () => gefuellt.size === 0,
+      stand: () => ({ art: 'motiv', punkte: [...gefuellt.values()] }),
+    };
   }
 
-  // Stift und Maus füllen sofort. Ein Finger füllt erst beim Loslassen und nur bei
-  // einem kurzen, einzelnen Tipp, damit der aufliegende Handballen nichts ausmalt.
+  // ---------- Freies Malen ----------
+
+  // Zeichnet den Abschnitt eines Strichs, der am Punkt i endet. Der Strich läuft
+  // als Kurve durch die Mitten zwischen den Punkten, das glättet Ecken.
+  function abschnitt(g, s, i) {
+    const p = s.punkte, a = p[i], breite = q => s.breite * (.35 + 1.3 * q[2]);
+    g.strokeStyle = g.fillStyle = s.farbe;
+    g.lineCap = g.lineJoin = 'round';
+    g.beginPath();
+    if (i === 0) { g.arc(a[0], a[1], breite(a) / 2, 0, Math.PI * 2); g.fill(); return; }
+    const b = p[i - 1], c = p[Math.max(0, i - 2)];
+    g.lineWidth = (breite(a) + breite(b)) / 2;
+    g.moveTo((c[0] + b[0]) / 2, (c[1] + b[1]) / 2);
+    g.quadraticCurveTo(b[0], b[1], (a[0] + b[0]) / 2, (a[1] + b[1]) / 2);
+    g.stroke();
+  }
+  function strichende(g, s) {
+    const n = s.punkte.length;
+    if (n < 2) return;
+    const a = s.punkte[n - 1], b = s.punkte[n - 2];
+    g.beginPath(); g.moveTo((a[0] + b[0]) / 2, (a[1] + b[1]) / 2); g.lineTo(a[0], a[1]); g.stroke();
+  }
+  function weiss(g) { g.fillStyle = '#fff'; g.fillRect(0, 0, g.canvas.width, g.canvas.height); }
+  function ganz(g, s) {
+    if (s.leeren) return weiss(g);
+    for (let i = 0; i < s.punkte.length; i++) abschnitt(g, s, i);
+    strichende(g, s);
+  }
+
+  async function freiesBlatt(id, stand) {
+    const quer = innerWidth >= innerHeight;
+    const b = stand?.b ?? (quer ? LANG : KURZ), h = stand?.h ?? (quer ? KURZ : LANG);
+    // "grund" ist alles, was nicht mehr rückgängig gemacht werden kann.
+    const grund = neuesCanvas(b, h);
+    weiss(grund);
+    if (stand) {
+      const url = URL.createObjectURL(await stand.blob), bild = new Image();
+      try { bild.src = url; await bild.decode(); grund.drawImage(bild, 0, 0); } finally { URL.revokeObjectURL(url); }
+    }
+    const striche = [];
+    let leerAmGrund = !stand, aktuell = null;
+
+    function neuZeichnen() { farbe.drawImage(grund.canvas, 0, 0); for (const s of striche) ganz(farbe, s); }
+    function merke(s) {
+      striche.push(s);
+      if (striche.length > MAX_SCHRITTE) { const alt = striche.shift(); ganz(grund, alt); leerAmGrund = !!alt.leeren; }
+      geaendert();
+    }
+    const istLeer = () => striche.length ? !!striche.at(-1).leeren : leerAmGrund;
+
+    return {
+      id, name: 'Freies Blatt', seiten: b / h, frei: true,
+      zeige() { groesse(farbe, b, h); groesse(linien, 1, 1); neuZeichnen(); },
+      beginne(x, y, druck) {
+        aktuell = { farbe: radiert ? '#ffffff' : gewaehlt, breite: radiert ? staerke * 2 : staerke, punkte: [[x * b, y * h, druck]] };
+        abschnitt(farbe, aktuell, 0);
+      },
+      weiter(x, y, druck) {
+        const p = aktuell.punkte, l = p.at(-1);
+        if (Math.hypot(x * b - l[0], y * h - l[1]) < 1.5) return;
+        p.push([x * b, y * h, l[2] * .7 + druck * .3]);
+        abschnitt(farbe, aktuell, p.length - 1);
+      },
+      beende() { if (!aktuell) return; strichende(farbe, aktuell); const s = aktuell; aktuell = null; merke(s); },
+      verwirf() { if (!aktuell) return; aktuell = null; neuZeichnen(); },
+      malt: () => !!aktuell,
+      kannZurueck: () => striche.length > 0,
+      zurueck() { striche.pop(); neuZeichnen(); geaendert(); },
+      leere() { if (istLeer()) return; weiss(farbe); merke({ leeren: true }); },
+      istLeer,
+      stand: () => ({ art: 'frei', b, h, blob: new Promise((gut, schlecht) => farbe.canvas.toBlob(x => x ? gut(x) : schlecht(new Error('Bild zu groß')), 'image/png')) }),
+    };
+  }
+
+  // ---------- Speichern und Sichern ----------
+
+  let wartet = 0;
+  function geaendert() {
+    $('rueckgaengig').disabled = !offen?.kannZurueck();
+    clearTimeout(wartet);
+    wartet = setTimeout(speichere, 1000);
+  }
+  function speichere() {
+    if (!wartet || !offen) return;
+    clearTimeout(wartet);
+    if (offen.malt?.()) { wartet = setTimeout(speichere, 1000); return; } // nicht mitten im Strich
+    wartet = 0;
+    if (offen.istLeer()) return speicher.loesche(offen.id);
+    speicher.sichere({ id: offen.id, zeit: Date.now(), bild: zusammen(480).toDataURL('image/jpeg', .85), ...offen.stand() })
+      .catch(e => console.warn('Speichern fehlgeschlagen', e));
+  }
+  document.addEventListener('visibilitychange', () => { if (document.hidden) { offen?.beende?.(); speichere(); } });
+  addEventListener('pagehide', speichere);
+
+  // Farbe und Linien als ein Bild, längste Seite in Pixeln
+  function zusammen(laenge) {
+    const { width: b, height: h } = farbe.canvas, f = laenge / Math.max(b, h);
+    const g = neuesCanvas(Math.round(b * f), Math.round(h * f));
+    weiss(g);
+    g.imageSmoothingQuality = 'high';
+    g.drawImage(farbe.canvas, 0, 0, g.canvas.width, g.canvas.height);
+    if (!offen.frei) g.drawImage(linien.canvas, 0, 0, g.canvas.width, g.canvas.height);
+    return g.canvas;
+  }
+  // Ohne Warten bis share(): Safari erlaubt das Teilen nur direkt nach dem Antippen.
+  async function sichereBild() {
+    const url = zusammen(Math.max(farbe.canvas.width, farbe.canvas.height)).toDataURL('image/png');
+    const bytes = Uint8Array.from(atob(url.split(',')[1]), c => c.charCodeAt(0));
+    const datei = new File([bytes], offen.name.toLowerCase().replaceAll(' ', '-') + '.png', { type: 'image/png' });
+    if (navigator.canShare?.({ files: [datei] })) {
+      try { await navigator.share({ files: [datei] }); return; } catch (e) { if (e.name === 'AbortError') return; }
+    }
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(datei);
+    a.download = datei.name;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+  }
+
+  // ---------- Eingabe auf dem Blatt ----------
+
+  const ort = e => { const r = blatt.getBoundingClientRect(); return [(e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height]; };
+  const druck = e => e.pointerType === 'pen' && e.pressure > 0 ? Math.min(1, e.pressure) : .5;
   const finger = new Map();
-  let stiftZeit = -Infinity;
+  let stiftZeit = -Infinity, stiftBenutzt = false, maltMit = null;
+
   blatt.addEventListener('pointerdown', e => {
-    if (e.pointerType !== 'touch') {
-      if (e.button !== 0) return;
-      stiftZeit = e.timeStamp;
-      for (const f of finger.values()) f.gueltig = false;
-      fuelle(e);
+    if (!offen || (e.pointerType === 'mouse' && e.button !== 0)) return;
+    const [x, y] = ort(e), touch = e.pointerType === 'touch';
+    if (e.pointerType === 'pen') { stiftZeit = e.timeStamp; stiftBenutzt = true; }
+    if (offen.frei) {
+      // Der Stift hat Vorrang: ein Strich, den der Handballen begonnen hat, verschwindet.
+      if (touch && (stiftBenutzt || maltMit !== null)) return;
+      if (maltMit !== null) offen.verwirf();
+      maltMit = e.pointerId;
+      try { blatt.setPointerCapture(e.pointerId); } catch { }
+      offen.beginne(x, y, druck(e));
       return;
     }
+    // Ausmalen: Stift und Maus füllen sofort. Ein Finger füllt erst beim Loslassen und nur
+    // bei einem kurzen, einzelnen Tipp, damit der aufliegende Handballen nichts ausmalt.
     const allein = finger.size === 0;
     for (const f of finger.values()) f.gueltig = false;
+    if (!touch) return offen.tippe(x, y);
     finger.set(e.pointerId, { x: e.clientX, y: e.clientY, zeit: e.timeStamp, gueltig: allein && e.timeStamp - stiftZeit > 700 });
+  });
+  addEventListener('pointermove', e => {
+    if (e.pointerId !== maltMit || !offen?.malt?.()) return;
+    const alle = e.getCoalescedEvents?.() ?? [];
+    for (const t of alle.length ? alle : [e]) offen.weiter(...ort(t), druck(t));
   });
   addEventListener('pointerup', e => {
     if (e.pointerType === 'pen') stiftZeit = e.timeStamp;
+    if (e.pointerId === maltMit) { maltMit = null; offen?.beende?.(); }
     const f = finger.get(e.pointerId);
     finger.delete(e.pointerId);
-    if (f && f.gueltig && e.timeStamp - f.zeit < 600 && Math.hypot(e.clientX - f.x, e.clientY - f.y) < 20) fuelle(e);
+    if (f?.gueltig && offen && !offen.frei && e.timeStamp - f.zeit < 600 && Math.hypot(e.clientX - f.x, e.clientY - f.y) < 20) offen.tippe(...ort(e));
   });
-  addEventListener('pointercancel', e => finger.delete(e.pointerId));
+  addEventListener('pointercancel', e => {
+    finger.delete(e.pointerId);
+    if (e.pointerId === maltMit) { maltMit = null; if (e.pointerType === 'touch') offen?.verwirf?.(); else offen?.beende?.(); }
+  });
+  // Kein Scrollen und Zoomen beim Malen; hält auch die Handschrifterkennung von iPadOS fern.
+  $('malen').addEventListener('touchmove', e => e.preventDefault(), { passive: false });
+  for (const art of ['gesturestart', 'dblclick', 'contextmenu']) document.addEventListener(art, e => e.preventDefault(), { passive: false });
 
-  // Kein Scrollen, kein Zoomen; hält auch die Handschrifterkennung von iPadOS fern.
-  for (const art of ['touchmove', 'gesturestart', 'dblclick', 'contextmenu'])
-    document.addEventListener(art, e => e.preventDefault(), { passive: false });
+  // ---------- Palette und Werkzeuge ----------
 
-  function waehle(knopf) {
-    gewaehlt = knopf.dataset.farbe;
-    for (const k of stifte.children) k.setAttribute('aria-checked', k === knopf);
+  function zeigeWahl() {
+    for (const k of stifte.children) k.setAttribute('aria-checked', !radiert && k.dataset.farbe === gewaehlt);
+    for (const k of $('staerken').children) k.setAttribute('aria-checked', +k.dataset.staerke === staerke);
+    $('radierer').setAttribute('aria-pressed', radiert);
   }
   for (const [name, wert] of FARBEN) {
     const k = document.createElement('button');
@@ -89,10 +258,85 @@
     k.setAttribute('aria-label', name);
     k.style.setProperty('--c', wert);
     k.append(document.createElement('i'));
-    k.addEventListener('pointerdown', () => waehle(k));
-    k.addEventListener('click', () => waehle(k));
+    for (const art of ['pointerdown', 'click']) k.addEventListener(art, () => { gewaehlt = wert; radiert = false; zeigeWahl(); });
     stifte.append(k);
   }
-  waehle(stifte.firstChild);
-  ladeMotiv('mandala1');
+  for (const k of $('staerken').children) k.addEventListener('click', () => { staerke = +k.dataset.staerke; zeigeWahl(); });
+  $('radierer').addEventListener('click', () => { radiert = !radiert; zeigeWahl(); });
+  $('rueckgaengig').addEventListener('click', () => { if (offen?.kannZurueck() && !offen.malt?.()) offen.zurueck(); });
+  $('teilen').addEventListener('click', sichereBild);
+  $('zurueck').addEventListener('click', () => { location.hash = ''; });
+
+  let halten = 0;
+  const loslassen = () => { clearTimeout(halten); $('neu').classList.remove('haelt'); };
+  $('neu').addEventListener('pointerdown', () => {
+    loslassen();
+    $('neu').classList.add('haelt');
+    halten = setTimeout(() => { loslassen(); if (!offen?.malt?.()) offen?.leere(); }, 900);
+  });
+  for (const art of ['pointerup', 'pointercancel', 'pointerleave']) $('neu').addEventListener(art, loslassen);
+
+  // ---------- Startseite ----------
+
+  function karte(id, name, inhalt) {
+    const k = document.createElement('button');
+    k.className = 'karte';
+    k.setAttribute('aria-label', name);
+    k.dataset.id = id;
+    k.append(inhalt);
+    k.addEventListener('click', () => { location.hash = id === 'neu' ? 'blatt-' + Date.now() : id; });
+    return k;
+  }
+  const vorlagen = new Map(); // gezeichnete Vorschaubilder der unberührten Motive
+  function vorschau(id, motiv) {
+    const stand = speicher.bilder.get(id);
+    if (stand) { const i = new Image(); i.alt = ''; i.src = stand.bild; return i; }
+    if (!vorlagen.has(id)) { const g = neuesCanvas(480, 480); zeichneMotiv(motiv, g, 480); vorlagen.set(id, g.canvas); }
+    return vorlagen.get(id);
+  }
+  function zeigeStart() {
+    const leer = document.createElement('div');
+    leer.innerHTML = '<svg viewBox="0 0 100 100" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M12 78C22 52 32 52 34 66S46 84 54 68" stroke="#ee3f9b" stroke-width="7"/><path d="m56 66 4-17 24-24 13 13-24 24Z" fill="#ffd21f"/><path d="m56 66 4-17 13 13Z" fill="#f0cfa0"/><path d="m84 25 13 13" stroke="#e3262e" stroke-width="7"/></svg>';
+    const neu = karte('neu', 'Neues weißes Blatt', leer.firstChild);
+    neu.classList.add('leer');
+    const freie = [...speicher.bilder.values()].filter(b => b.art === 'frei').sort((a, b) => b.zeit - a.zeit);
+    $('start').replaceChildren(neu,
+      ...freie.map(b => karte(b.id, 'Freies Blatt', vorschau(b.id))),
+      ...MOTIVE.map(m => karte(m.id, m.name, vorschau(m.id, m))));
+  }
+
+  // Die Adresse bestimmt die Ansicht, so funktioniert auch "Zurück" im Browser.
+  let wechsel = 0;
+  async function zeige() {
+    const nr = ++wechsel, id = decodeURIComponent(location.hash.slice(1));
+    offen?.beende?.();
+    speichere();
+    clearTimeout(wartet); wartet = 0;
+    offen = null; maltMit = null; finger.clear();
+    const motiv = MOTIVE.find(m => m.id === id), stand = speicher.bilder.get(id);
+    if (!motiv && !/^blatt-\d+$/.test(id)) {
+      $('malen').hidden = true; $('start').hidden = false;
+      groesse(farbe, 1, 1); groesse(linien, 1, 1);
+      zeigeStart();
+      return;
+    }
+    let neu;
+    try { neu = motiv ? motivBlatt(motiv, stand) : await freiesBlatt(id, stand); }
+    catch (e) { console.warn('Bild nicht lesbar', e); if (nr === wechsel) location.hash = ''; return; }
+    if (nr !== wechsel) return;
+    neu.zeige?.();
+    offen = neu;
+    radiert = false;
+    blatt.style.setProperty('--ar', neu.seiten);
+    $('staerken').hidden = $('radierer').hidden = !neu.frei;
+    $('rueckgaengig').disabled = true;
+    zeigeWahl();
+    $('start').hidden = true; $('malen').hidden = false;
+  }
+
+  speicher.lade().then(() => {
+    addEventListener('hashchange', zeige);
+    zeige();
+  });
+  if ('serviceWorker' in navigator && isSecureContext) navigator.serviceWorker.register('sw.js').catch(() => {});
 }

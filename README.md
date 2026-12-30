@@ -1,9 +1,13 @@
 # Ausmal-App
 
-Kleine Web-App zum Ausmalen auf dem iPad: Farbe wählen, Fläche antippen. Ohne Framework, ohne Build, ohne Server.
+Kleine Web-App zum Ausmalen und freien Malen auf dem iPad. Ohne Framework, ohne Build, ohne Server. Bilder bleiben auf dem Gerät.
 
-- `motive.js` zeichnet die Motive
+- `motive.js` zeichnet die zwölf Motive
 - `flaechen.js` findet die geschlossenen Flächen einer Zeichnung
-- `app.js` verbindet Palette, Eingabe und Füllen
+- `speicher.js` legt angefangene Bilder auf dem Gerät ab (IndexedDB)
+- `app.js` enthält Startseite, Ausmalen, freies Malen und Werkzeuge
+- `sw.js` sorgt dafür, dass die App ohne Internet startet
+
+Neues Motiv: in `motive.js` einen Eintrag in `MOTIVE` ergänzen. Alle Formen müssen geschlossen sein.
 
 Lokal starten: `npx http-server .` und die angezeigte Adresse öffnen.
