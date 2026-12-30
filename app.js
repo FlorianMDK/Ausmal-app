@@ -13,11 +13,11 @@
   const farbe = $('farbe').getContext('2d', { willReadFrequently: true });
   const linien = $('linien').getContext('2d', { willReadFrequently: true });
 
-  let gewaehlt = FARBEN[0][1], staerke = 24, radiert = false, spiegel = 1;
+  let gewaehlt = FARBEN[0][1], staerke = 24, radiert = false, eimer = false, spiegel = 1;
   let offen = null; // das geöffnete Bild: motivBlatt(...) oder freiesBlatt(...)
 
   const groesse = (g, b, h) => { g.canvas.width = b; g.canvas.height = h; };
-  const neuesCanvas = (b, h) => { const g = document.createElement('canvas').getContext('2d'); groesse(g, b, h); return g; };
+  const neuesCanvas = (b, h) => { const g = document.createElement('canvas').getContext('2d', { willReadFrequently: true }); groesse(g, b, h); return g; };
 
   // ---------- Ausmalen ----------
 
@@ -129,6 +129,7 @@
   function weiss(g) { g.fillStyle = '#fff'; g.fillRect(0, 0, g.canvas.width, g.canvas.height); }
   function ganz(g, s) {
     if (s.leeren) return weiss(g);
+    if (s.flecken) { for (const f of s.flecken) trageFleckAuf(g, f); return; }
     for (let i = 0; i < s.punkte.length; i++) abschnitt(g, s, i);
     strichende(g, s);
   }
@@ -157,6 +158,18 @@
     return {
       id, name: 'Freies Blatt', seiten: b / h, frei: true,
       zeige() { groesse(farbe, b, h); groesse(linien, 1, 1); neuZeichnen(); },
+      // Fülleimer: gespiegelt so, als würde in jedem Teil an der passenden Stelle getippt
+      tippe(x, y) {
+        const flecken = [];
+        for (const [a, bb, c, d] of SPIEGELUNGEN.slice(0, spiegel)) {
+          const dx = x * b - b / 2, dy = y * h - h / 2;
+          const px = Math.floor(b / 2 + a * dx + c * dy), py = Math.floor(h / 2 + bb * dx + d * dy);
+          if (px < 0 || py < 0 || px >= b || py >= h) continue;
+          const f = sucheFleck(farbe.getImageData(0, 0, b, h), px, py, gewaehlt);
+          if (f) { trageFleckAuf(farbe, f); flecken.push(f); }
+        }
+        if (flecken.length) merke({ flecken });
+      },
       beginne(x, y, druck) {
         aktuell = { farbe: radiert ? '#ffffff' : gewaehlt, breite: radiert ? staerke * 2 : staerke, teile: spiegel, punkte: [[x * b, y * h, druck]] };
         abschnitt(farbe, aktuell, 0);
@@ -234,7 +247,8 @@
     if (!offen || (e.pointerType === 'mouse' && e.button !== 0)) return;
     const [x, y] = ort(e), touch = e.pointerType === 'touch';
     if (e.pointerType === 'pen') { stiftZeit = e.timeStamp; stiftBenutzt = true; }
-    if (offen.frei) {
+    if (offen.frei && eimer && touch && stiftBenutzt) return;
+    if (offen.frei && !eimer) {
       // Der Stift hat Vorrang: ein Strich, den der Handballen begonnen hat, verschwindet.
       if (touch && (stiftBenutzt || maltMit !== null)) return;
       if (maltMit !== null) offen.verwirf();
@@ -243,7 +257,7 @@
       offen.beginne(x, y, druck(e));
       return;
     }
-    // Ausmalen: Stift und Maus füllen sofort. Ein Finger füllt erst beim Loslassen und nur
+    // Ausmalen und Fülleimer: Stift und Maus füllen sofort. Ein Finger füllt erst beim Loslassen und nur
     // bei einem kurzen, einzelnen Tipp, damit der aufliegende Handballen nichts ausmalt.
     const allein = finger.size === 0;
     for (const f of finger.values()) f.gueltig = false;
@@ -260,7 +274,7 @@
     if (e.pointerId === maltMit) { maltMit = null; offen?.beende?.(); }
     const f = finger.get(e.pointerId);
     finger.delete(e.pointerId);
-    if (f?.gueltig && offen && !offen.frei && e.timeStamp - f.zeit < 600 && Math.hypot(e.clientX - f.x, e.clientY - f.y) < 20) offen.tippe(...ort(e));
+    if (f?.gueltig && offen && (!offen.frei || eimer) && e.timeStamp - f.zeit < 600 && Math.hypot(e.clientX - f.x, e.clientY - f.y) < 20) offen.tippe(...ort(e));
   });
   addEventListener('pointercancel', e => {
     finger.delete(e.pointerId);
@@ -287,8 +301,9 @@
 
   function zeigeWahl() {
     for (const k of stifte.children) k.setAttribute('aria-checked', !radiert && k.dataset.farbe === gewaehlt);
-    for (const k of $('staerken').children) k.setAttribute('aria-checked', +k.dataset.staerke === staerke);
+    for (const k of $('staerken').children) k.setAttribute('aria-checked', !eimer && +k.dataset.staerke === staerke);
     $('radierer').setAttribute('aria-pressed', radiert);
+    $('eimer').setAttribute('aria-pressed', eimer);
     $('spiegel').setAttribute('aria-pressed', spiegel > 1);
     $('spiegel').setAttribute('aria-label', 'Spiegeln: ' + { 1: 'aus', 2: 'halb', 4: 'viertel', 8: 'achtel' }[spiegel]);
     $('spiegel').dataset.teile = $('hilfslinien').dataset.teile = spiegel;
@@ -304,9 +319,10 @@
     for (const art of ['pointerdown', 'click']) k.addEventListener(art, () => { gewaehlt = wert; radiert = false; zeigeWahl(); });
     stifte.append(k);
   }
-  for (const k of $('staerken').children) antippen(k, () => { staerke = +k.dataset.staerke; zeigeWahl(); });
+  for (const k of $('staerken').children) antippen(k, () => { staerke = +k.dataset.staerke; eimer = false; zeigeWahl(); });
   antippen($('spiegel'), () => { spiegel = spiegel === 8 ? 1 : spiegel * 2; zeigeWahl(); });
-  antippen($('radierer'), () => { radiert = !radiert; zeigeWahl(); });
+  antippen($('radierer'), () => { radiert = !radiert; eimer = false; zeigeWahl(); });
+  antippen($('eimer'), () => { eimer = !eimer; radiert = false; zeigeWahl(); });
   antippen($('rueckgaengig'), () => { if (offen?.kannZurueck() && !offen.malt?.()) offen.zurueck(); });
   antippen($('teilen'), sichereBild);
   antippen($('zurueck'), () => { location.hash = ''; });
@@ -370,7 +386,7 @@
     if (nr !== wechsel) return;
     neu.zeige?.();
     offen = neu;
-    radiert = false;
+    radiert = eimer = false;
     blatt.style.setProperty('--ar', neu.seiten);
     if (neu.frei) {
       const b = neu.seiten * 100, h = 100, m = 100; // Diagonalen im 45-Grad-Winkel durch die Mitte
@@ -378,7 +394,7 @@
       $('hilfslinien').innerHTML = `<path class="s2" d="M${b / 2} 0V${h}"/><path class="s4" d="M0 ${h / 2}H${b}"/><path class="s8" d="M${b / 2 - m} ${h / 2 - m}l${2 * m} ${2 * m}M${b / 2 + m} ${h / 2 - m}l${-2 * m} ${2 * m}"/>`;
     }
     $('hilfslinien').toggleAttribute('hidden', !neu.frei);
-    $('staerken').hidden = $('radierer').hidden = !neu.frei;
+    $('staerken').hidden = $('radierer').hidden = $('eimer').hidden = !neu.frei;
     $('rueckgaengig').disabled = true;
     zeigeWahl();
     $('start').hidden = true; $('malen').hidden = false;

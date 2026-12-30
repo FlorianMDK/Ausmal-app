@@ -4,6 +4,7 @@ Kleine Web-App zum Ausmalen und freien Malen auf dem iPad. Ohne Framework, ohne 
 
 - `motive.js` zeichnet die zwölf Motive
 - `flaechen.js` findet die geschlossenen Flächen einer Zeichnung
+- `eimer.js` füllt beim freien Malen geschlossene Flächen
 - `speicher.js` legt angefangene Bilder auf dem Gerät ab (IndexedDB)
 - `app.js` enthält Startseite, Ausmalen, freies Malen und Werkzeuge
 - `sw.js` sorgt dafür, dass die App ohne Internet startet
