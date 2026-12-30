@@ -40,15 +40,39 @@ function findeFlaechen(pixel, seite, minPixel = 400) {
     if (p < n - seite && karte[p + seite] === LINIE) { karte[p + seite] = nr; schlange[ende++] = p + seite; }
   }
 
-  // Umgebendes Rechteck je Fläche, damit das Füllen nur dort arbeitet.
+  // Je Fläche: umgebendes Rechteck (damit das Füllen nur dort arbeitet),
+  // Größe und Schwerpunkt (damit das Spiegeln gleiche Flächen findet).
+  const groesse = new Float64Array(anzahl + 1), mx = new Float64Array(anzahl + 1), my = new Float64Array(anzahl + 1);
   const rahmen = Array.from({ length: anzahl + 1 }, () => [seite, seite, 0, 0]);
   for (let i = 0; i < n; i++) {
-    const r = rahmen[karte[i]], x = i % seite, y = (i / seite) | 0;
+    const nr = karte[i], r = rahmen[nr], x = i % seite, y = (i / seite) | 0;
+    groesse[nr]++; mx[nr] += x; my[nr] += y;
     if (x < r[0]) r[0] = x;
     if (y < r[1]) r[1] = y;
     if (x > r[2]) r[2] = x;
     if (y > r[3]) r[3] = y;
   }
-  return { karte, anzahl, rahmen };
+  for (let nr = 1; nr <= anzahl; nr++) { mx[nr] /= groesse[nr]; my[nr] /= groesse[nr]; }
+  return { karte, anzahl, rahmen, groesse, mx, my };
 }
-if (typeof module !== 'undefined') module.exports = { findeFlaechen };
+
+// Alle Flächen, die beim Spiegeln mit der Fläche nr zusammengehören, nr eingeschlossen.
+// teile 2: links und rechts, 4: dazu oben und unten, 8: dazu die Diagonalen.
+// Bei Mandalas (rundum) füllt 8 alle gleichen Flächen im selben Abstand zur Mitte,
+// so geht es auch mit 6, 10 oder 12 Blättern auf.
+function zwillinge(f, nr, teile, seite, rundum) {
+  if (teile === 1) return [nr];
+  const m = (seite - 1) / 2, dx = f.mx[nr] - m, dy = f.my[nr] - m, nah = seite * .006;
+  const ziele = teile === 2 ? [[-dx, dy]] : [[-dx, dy], [dx, -dy], [-dx, -dy]];
+  if (teile === 8) ziele.push([dy, dx], [-dy, dx], [dy, -dx], [-dy, -dx]);
+  const liste = [nr];
+  for (let k = 1; k <= f.anzahl; k++) {
+    if (k === nr || Math.abs(f.groesse[k] / f.groesse[nr] - 1) > .05) continue;
+    const kx = f.mx[k] - m, ky = f.my[k] - m;
+    const passt = teile === 8 && rundum
+      ? Math.abs(Math.hypot(kx, ky) - Math.hypot(dx, dy)) < nah
+      : ziele.some(([x, y]) => Math.hypot(kx - x, ky - y) < nah);
+    if (passt) liste.push(k);
+  }
+  return liste;
+}

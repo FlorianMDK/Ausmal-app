@@ -31,6 +31,10 @@ button:focus-visible { outline: 3px solid #fff; outline-offset: 2px; }
   background: #fff; border-radius: 6px; box-shadow: 0 6px 0 #174a54; overflow: hidden; touch-action: none;
 }
 #blatt canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+#hilfslinien { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; fill: none; stroke: #1f5f6b; stroke-opacity: .45; stroke-width: 1.5px; stroke-dasharray: 2 7; stroke-linecap: round; }
+#hilfslinien path { vector-effect: non-scaling-stroke; }
+/* Spiegeln: Knopf und Hilfslinien zeigen, in wie viele Teile das Blatt geteilt ist */
+[data-teile="1"] :is(.s2, .s4, .s8), [data-teile="2"] :is(.s4, .s8, .aus), [data-teile="4"] :is(.s8, .aus), [data-teile="8"] .aus { display: none; }
 #werkzeug { flex: none; display: flex; flex-direction: column; justify-content: center; gap: 12px; padding: 12px 0 12px 14px; }
 #staerken { display: contents; }
 #werkzeug button {

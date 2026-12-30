@@ -13,7 +13,7 @@
   const farbe = $('farbe').getContext('2d', { willReadFrequently: true });
   const linien = $('linien').getContext('2d', { willReadFrequently: true });
 
-  let gewaehlt = FARBEN[0][1], staerke = 24, radiert = false;
+  let gewaehlt = FARBEN[0][1], staerke = 24, radiert = false, spiegel = 1;
   let offen = null; // das geöffnete Bild: motivBlatt(...) oder freiesBlatt(...)
 
   const groesse = (g, b, h) => { g.canvas.width = b; g.canvas.height = h; };
@@ -25,7 +25,7 @@
     groesse(farbe, SEITE, SEITE); groesse(linien, SEITE, SEITE);
     zeichneMotiv(motiv, linien, SEITE);
     const bild = linien.getImageData(0, 0, SEITE, SEITE), p = bild.data;
-    const { karte, rahmen } = findeFlaechen(p, SEITE);
+    const flaechen = findeFlaechen(p, SEITE), { karte, rahmen } = flaechen;
     // Weiß wird durchsichtig, übrig bleibt nur die geglättete schwarze Linie.
     for (let i = 0; i < p.length; i += 4) { p[i + 3] = 255 - p[i]; p[i] = p[i + 1] = p[i + 2] = 0; }
     linien.putImageData(bild, 0, 0);
@@ -53,16 +53,30 @@
     }
     const flaeche = (x, y) => karte[Math.min(SEITE - 1, Math.floor(y * SEITE)) * SEITE + Math.min(SEITE - 1, Math.floor(x * SEITE))];
 
+    // Ein Punkt sicher innerhalb der Fläche: Mitte des längsten Stücks auf ihrer mittleren Zeile
+    function punktIn(nr) {
+      const [x0, y0, x1, y1] = rahmen[nr], y = (y0 + y1) >> 1;
+      let bestX = x0, best = 0, lauf = 0;
+      for (let x = x0; x <= x1 + 1; x++) {
+        if (x <= x1 && karte[y * SEITE + x] === nr) { lauf++; continue; }
+        if (lauf > best) { best = lauf; bestX = x - 1 - (lauf >> 1); }
+        lauf = 0;
+      }
+      return [(bestX + .5) / SEITE, (y + .5) / SEITE];
+    }
+
     // Gespeichert sind Tipp-Punkte statt Flächennummern: das übersteht kleine Änderungen am Motiv.
     for (const e of stand?.punkte ?? []) male(flaeche(e[0], e[1]), e);
 
     return {
       id: motiv.id, name: motiv.name, seiten: 1,
       tippe(x, y) {
-        const nr = flaeche(x, y), vorher = gefuellt.get(nr);
-        if ((vorher ? vorher[2] : '#ffffff') === gewaehlt) return;
-        male(nr, [x, y, gewaehlt]);
-        merke([[nr, vorher]]);
+        const getippt = flaeche(x, y);
+        const neu = zwillinge(flaechen, getippt, spiegel, SEITE, motiv.id.startsWith('mandala')).filter(nr => (gefuellt.get(nr)?.[2] ?? '#ffffff') !== gewaehlt);
+        if (!neu.length) return;
+        const schritt = neu.map(nr => [nr, gefuellt.get(nr)]);
+        for (const nr of neu) male(nr, [...(nr === getippt ? [x, y] : punktIn(nr)), gewaehlt]);
+        merke(schritt);
       },
       kannZurueck: () => schritte.length > 0,
       zurueck() { for (const [nr, e] of schritte.pop()) male(nr, e); geaendert(); },
@@ -79,9 +93,22 @@
 
   // ---------- Freies Malen ----------
 
+  // Spiegelungen um die Blattmitte als [a, b, c, d]: halb nimmt die ersten 2, viertel 4, achtel alle 8.
+  const SPIEGELUNGEN = [[1, 0, 0, 1], [-1, 0, 0, 1], [1, 0, 0, -1], [-1, 0, 0, -1], [0, 1, 1, 0], [0, -1, 1, 0], [0, 1, -1, 0], [0, -1, -1, 0]];
+  function gespiegelt(g, teile, zeichne) {
+    const x = g.canvas.width / 2, y = g.canvas.height / 2;
+    for (let i = 0; i < teile; i++) {
+      const [a, b, c, d] = SPIEGELUNGEN[i];
+      g.setTransform(a, b, c, d, x - a * x - c * y, y - b * x - d * y);
+      zeichne();
+    }
+    g.setTransform(1, 0, 0, 1, 0, 0);
+  }
+
   // Zeichnet den Abschnitt eines Strichs, der am Punkt i endet. Der Strich läuft
   // als Kurve durch die Mitten zwischen den Punkten, das glättet Ecken.
-  function abschnitt(g, s, i) {
+  function abschnitt(g, s, i) { gespiegelt(g, s.teile, () => stueck(g, s, i)); }
+  function stueck(g, s, i) {
     const p = s.punkte, a = p[i], breite = q => s.breite * (.35 + 1.3 * q[2]);
     g.strokeStyle = g.fillStyle = s.farbe;
     g.lineCap = g.lineJoin = 'round';
@@ -97,7 +124,7 @@
     const n = s.punkte.length;
     if (n < 2) return;
     const a = s.punkte[n - 1], b = s.punkte[n - 2];
-    g.beginPath(); g.moveTo((a[0] + b[0]) / 2, (a[1] + b[1]) / 2); g.lineTo(a[0], a[1]); g.stroke();
+    gespiegelt(g, s.teile, () => { g.beginPath(); g.moveTo((a[0] + b[0]) / 2, (a[1] + b[1]) / 2); g.lineTo(a[0], a[1]); g.stroke(); });
   }
   function weiss(g) { g.fillStyle = '#fff'; g.fillRect(0, 0, g.canvas.width, g.canvas.height); }
   function ganz(g, s) {
@@ -131,7 +158,7 @@
       id, name: 'Freies Blatt', seiten: b / h, frei: true,
       zeige() { groesse(farbe, b, h); groesse(linien, 1, 1); neuZeichnen(); },
       beginne(x, y, druck) {
-        aktuell = { farbe: radiert ? '#ffffff' : gewaehlt, breite: radiert ? staerke * 2 : staerke, punkte: [[x * b, y * h, druck]] };
+        aktuell = { farbe: radiert ? '#ffffff' : gewaehlt, breite: radiert ? staerke * 2 : staerke, teile: spiegel, punkte: [[x * b, y * h, druck]] };
         abschnitt(farbe, aktuell, 0);
       },
       weiter(x, y, druck) {
@@ -262,6 +289,9 @@
     for (const k of stifte.children) k.setAttribute('aria-checked', !radiert && k.dataset.farbe === gewaehlt);
     for (const k of $('staerken').children) k.setAttribute('aria-checked', +k.dataset.staerke === staerke);
     $('radierer').setAttribute('aria-pressed', radiert);
+    $('spiegel').setAttribute('aria-pressed', spiegel > 1);
+    $('spiegel').setAttribute('aria-label', 'Spiegeln: ' + { 1: 'aus', 2: 'halb', 4: 'viertel', 8: 'achtel' }[spiegel]);
+    $('spiegel').dataset.teile = $('hilfslinien').dataset.teile = spiegel;
   }
   for (const [name, wert] of FARBEN) {
     const k = document.createElement('button');
@@ -275,6 +305,7 @@
     stifte.append(k);
   }
   for (const k of $('staerken').children) antippen(k, () => { staerke = +k.dataset.staerke; zeigeWahl(); });
+  antippen($('spiegel'), () => { spiegel = spiegel === 8 ? 1 : spiegel * 2; zeigeWahl(); });
   antippen($('radierer'), () => { radiert = !radiert; zeigeWahl(); });
   antippen($('rueckgaengig'), () => { if (offen?.kannZurueck() && !offen.malt?.()) offen.zurueck(); });
   antippen($('teilen'), sichereBild);
@@ -341,6 +372,12 @@
     offen = neu;
     radiert = false;
     blatt.style.setProperty('--ar', neu.seiten);
+    if (neu.frei) {
+      const b = neu.seiten * 100, h = 100, m = 100; // Diagonalen im 45-Grad-Winkel durch die Mitte
+      $('hilfslinien').setAttribute('viewBox', `0 0 ${b} ${h}`);
+      $('hilfslinien').innerHTML = `<path class="s2" d="M${b / 2} 0V${h}"/><path class="s4" d="M0 ${h / 2}H${b}"/><path class="s8" d="M${b / 2 - m} ${h / 2 - m}l${2 * m} ${2 * m}M${b / 2 + m} ${h / 2 - m}l${-2 * m} ${2 * m}"/>`;
+    }
+    $('hilfslinien').toggleAttribute('hidden', !neu.frei);
     $('staerken').hidden = $('radierer').hidden = !neu.frei;
     $('rueckgaengig').disabled = true;
     zeigeWahl();
