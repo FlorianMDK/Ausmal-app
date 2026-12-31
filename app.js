@@ -336,7 +336,7 @@
 
   // ---------- Speichern und Sichern ----------
 
-  let wartet = 0;
+  let wartet = 0, gesichert = Promise.resolve(); // gesichert: das letzte Speichern ist fertig
   function geaendert() {
     $('rueckgaengig').disabled = !offen?.kannZurueck();
     clearTimeout(wartet);
@@ -347,8 +347,8 @@
     clearTimeout(wartet);
     if (offen.malt?.()) { wartet = setTimeout(speichere, 1000); return; } // nicht mitten im Strich
     wartet = 0;
-    if (offen.istLeer()) return speicher.loesche(offen.id);
-    speicher.sichere({ id: offen.id, zeit: Date.now(), bild: zusammen(480).toDataURL('image/jpeg', .85), ...offen.stand() })
+    if (offen.istLeer()) { gesichert = Promise.resolve(speicher.loesche(offen.id)).catch(() => {}); return; }
+    gesichert = speicher.sichere({ id: offen.id, zeit: Date.now(), bild: zusammen(480).toDataURL('image/jpeg', .85), ...offen.stand() })
       .catch(e => console.warn('Speichern fehlgeschlagen', e));
   }
   document.addEventListener('visibilitychange', () => { if (document.hidden) { offen?.beende?.(); speichere(); } });
@@ -531,6 +531,17 @@
       }));
   }
 
+  let neueFassung = false;
+  async function erneuere() {
+    await gesichert;
+    if (!neueFassung || $('start').hidden) return;
+    try {
+      if (Date.now() - (sessionStorage.neuGeladen || 0) < 60000) return;
+      sessionStorage.neuGeladen = Date.now();
+    } catch { return; }
+    location.reload();
+  }
+
   // Die Adresse bestimmt die Ansicht, so funktioniert auch "Zurück" im Browser.
   let wechsel = 0;
   async function zeige() {
@@ -544,6 +555,7 @@
       $('malen').hidden = true; $('start').hidden = false;
       groesse(farbe, 1, 1); groesse(linien, 1, 1); groesse(schicht, 1, 1);
       zeigeStart();
+      erneuere();
       return;
     }
     // Zuerst die Ansicht zeigen, dann steht fest, wie viel Platz für das Blatt bleibt.
@@ -583,5 +595,24 @@
     addEventListener('hashchange', zeige);
     zeige();
   });
-  if ('serviceWorker' in navigator && isSecureContext) navigator.serviceWorker.register('sw.js').catch(() => {});
+
+  // ---------- Neue Fassung ----------
+
+  // Beim Öffnen und bei jeder Rückkehr zur App nachsehen. Neu geladen wird nur auf der Startseite,
+  // nie mitten im Malen, und höchstens einmal pro Minute.
+  if ('serviceWorker' in navigator && isSecureContext) {
+    const sw = navigator.serviceWorker, hatte = !!sw.controller;
+    let zuletzt = 0;
+    const melde = () => { neueFassung = true; erneuere(); };
+    const nachsehen = () => {
+      if (document.hidden || Date.now() - zuletzt < 10000) return;
+      zuletzt = Date.now();
+      sw.ready.then(r => { r.update().catch(() => {}); r.active?.postMessage('pruefe'); });
+    };
+    sw.addEventListener('message', e => { if (e.data === 'neu') melde(); });
+    sw.addEventListener('controllerchange', () => { if (hatte) melde(); });
+    sw.register('sw.js', { updateViaCache: 'none' }).then(nachsehen).catch(() => {});
+    document.addEventListener('visibilitychange', nachsehen);
+    addEventListener('pageshow', nachsehen);
+  }
 }
