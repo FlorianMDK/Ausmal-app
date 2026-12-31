@@ -1,6 +1,6 @@
 // Offline-Betrieb: mit Internet immer die neueste Fassung, ohne Internet die zuletzt geladene.
 const VORRAT = 'ausmalen';
-const DATEIEN = ['./', 'style.css', 'motive.js', 'zahlenbilder.js', 'zahlentiere.js', 'zahlensafari.js', 'flaechen.js', 'eimer.js', 'speicher.js', 'app.js', 'manifest.webmanifest', 'icon-180.png', 'icon-192.png', 'icon-512.png'];
+const DATEIEN = ['./', 'style.css', 'motive.js', 'zahlenbilder.js', 'zahlentiere.js', 'zahlensafari.js', 'zahlensilvester.js', 'flaechen.js', 'eimer.js', 'speicher.js', 'app.js', 'manifest.webmanifest', 'icon-180.png', 'icon-192.png', 'icon-512.png'];
 
 self.addEventListener('install', e => {
   self.skipWaiting();
