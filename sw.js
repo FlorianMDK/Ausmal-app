@@ -1,7 +1,7 @@
 // Die App startet immer sofort aus dem Vorrat, auch ohne Internet. Danach fragt app.js hier nach,
 // ob es eine neuere Fassung gibt ('pruefe'). Neue Dateien müssen in DATEIEN stehen.
 const VORRAT = 'ausmalen';
-const DATEIEN = ['./', 'style.css', 'motive.js', 'zahlenbilder.js', 'zahlentiere.js', 'zahlensafari.js', 'zahlensilvester.js', 'zahlentiere2.js', 'flaechen.js', 'eimer.js', 'speicher.js', 'app.js', 'manifest.webmanifest', 'icon-180.png', 'icon-192.png', 'icon-512.png'];
+const DATEIEN = ['./', 'style.css', 'motive.js', 'zahlenbilder.js', 'zahlentiere.js', 'zahlensafari.js', 'zahlensilvester.js', 'zahlentiere2.js', 'zahlenparty.js', 'flaechen.js', 'eimer.js', 'speicher.js', 'app.js', 'manifest.webmanifest', 'icon-180.png', 'icon-192.png', 'icon-512.png'];
 
 self.addEventListener('install', e => {
   self.skipWaiting();
